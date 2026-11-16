@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <!-- Feedback klien #11: menu Pembayaran Vendor digabung ke Invoice & Pembayaran Vendor (di dalam menu Purchase Order).
+       File ini dipertahankan agar tautan lama tetap berfungsi. -->
+  <title>Mengalihkan… · ETrama Finance</title>
+  <script>
+    const q = new URLSearchParams(location.search); const vi = q.get('vi');
+    location.replace('invoice-vendor.html' + (vi ? '?id=' + encodeURIComponent(vi) : ''));
+  </script>
+</head>
+<body><p>Pembayaran vendor kini ada di <a href="invoice-vendor.html">Invoice &amp; Pembayaran Vendor</a>.</p></body>
+</html>

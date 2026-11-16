@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Invoice &amp; Pembayaran Vendor · ETrama Finance</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- Feedback klien #10–11: invoice vendor muncul otomatis saat PO dibuat (satu baris per termin).
+       Finance cukup melampirkan tanggal invoice + bukti pembayaran. Menu Pembayaran Vendor digabung ke halaman ini. -->
+  <main id="page-content" class="space-y-8">
+    <div id="tabs"></div>
+    <div class="flex flex-wrap items-center gap-4 rounded-3xl bg-[#F6F7F8] px-6 py-5">
+      <span class="text-brand-blue" data-icon="info"></span>
+      <p class="min-w-0 flex-1 text-sm text-slate-700">Baris invoice vendor <b class="font-semibold">dibuat otomatis dari termin PO</b>. Saat invoice dari vendor diterima dan dibayar, klik <b class="font-semibold">Lampirkan</b> untuk mengisi tanggal invoice dan bukti pembayaran. Status PO ikut ter-update.</p>
+    </div>
+
+    <div id="kpi" class="grid gap-5 sm:grid-cols-3"></div>
+
+    <section aria-labelledby="list-title">
+      <div class="sect-head"><div><h2 id="list-title" class="card-title">Invoice &amp; pembayaran vendor</h2><p id="list-sub" class="card-sub"></p></div></div>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <div class="relative min-w-[240px] flex-1 sm:max-w-md"><span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400" data-icon="search"></span><label class="sr-only" for="q">Cari</label><input id="q" type="search" placeholder="Cari no. invoice, vendor, PO…" class="input !mt-0 !h-11 !pl-10"></div>
+        <label class="sr-only" for="f-status">Status</label><select id="f-status" class="input !mt-0 !h-11 !w-auto"><option value="">Semua status</option><option value="wait">Menunggu invoice vendor</option><option>Belum Dibayar</option><option>Partially Paid</option><option>Paid</option></select>
+        <label class="sr-only" for="f-vendor">Vendor</label><select id="f-vendor" class="input !mt-0 !h-11 !w-auto"><option value="">Semua vendor</option></select>
+        <label class="sr-only" for="f-po">PO</label><select id="f-po" class="input !mt-0 !h-11 !w-auto"><option value="">Semua PO</option></select>
+        <button type="button" id="export" class="btn btn-secondary ml-auto"></button>
+      </div>
+      <div class="tbl-box mt-4">
+        <div class="overflow-x-auto"><table class="tbl min-w-[1100px]">
+          <thead><tr><th>PO · termin</th><th>Vendor</th><th>Invoice vendor</th><th>Jatuh tempo</th><th class="!text-right">Total</th><th>Pembayaran</th><th>Status</th><th><span class="sr-only">Aksi</span></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+        <div class="tbl-foot"><span id="foot"></span></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'finance', active: 'invoice-vendor', title: 'Purchase Order', breadcrumb: ['Finance', 'Purchase Order', 'Invoice & Pembayaran Vendor'], perm: 'vendor' });
+    const { esc, formatRupiah: rp, icon } = UI;
+    const $ = (id) => document.getElementById(id);
+    const canCreate = Layout.can('vendor', 'buat');
+    const qs = new URLSearchParams(location.search);
+    $('tabs').innerHTML = View.vendorTabs('vi');
+    document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon, 'w-5 h-5'); });
+    $('export').innerHTML = `${icon('download')}Export Excel`;
+
+    const rows = () => DB.all('vendorInvoices').map((v) => {
+      const total = Calc.viTotal(v); const paid = Calc.viPaid(v);
+      return Object.assign({}, v, { key: Calc.viKey(v), vendorName: DB.vendor(v.vendorCode).name, total, paid, rest: total - paid, status: Calc.viStatus(v), received: !!v.date, pays: Calc.viPayments(v) });
+    }).sort((a, b) => (a.status === 'Paid') - (b.status === 'Paid') || String(a.due).localeCompare(String(b.due)));
+    $('f-vendor').insertAdjacentHTML('beforeend', [...new Set(rows().map((v) => v.vendorName))].sort().map((v) => `<option>${esc(v)}</option>`).join(''));
+    $('f-po').insertAdjacentHTML('beforeend', DB.all('purchaseOrders').map((p) => `<option>${esc(p.id)}</option>`).join(''));
+    if (qs.get('po')) $('f-po').value = qs.get('po');
+
+    function kpis(all) {
+      const unpaid = all.filter((v) => v.rest > 0); const over = unpaid.filter((v) => v.due && v.due < MOCK.today); const wait = all.filter((v) => !v.received);
+      $('kpi').innerHTML = [
+        View.kpiIcon('Belum dibayar', View.money(Calc.sum(unpaid, (v) => v.rest), { size: 'lg' }), `${unpaid.length} termin vendor`, { icon: 'clock', tone: 'amber' }),
+        View.kpiIcon('Lewat jatuh tempo', View.money(Calc.sum(over, (v) => v.rest), { size: 'lg', cls: 'text-red-700' }), `${over.length} termin overdue`, { icon: 'alert', tone: 'red' }),
+        View.kpiIcon('Menunggu invoice vendor', `<span class="text-4xl font-extrabold leading-none num">${wait.length}</span><span class="ml-2 text-base font-medium text-slate-500">termin</span>`, 'Tanggal invoice belum dilampirkan', { icon: 'file', tone: 'blue' }),
+      ].join('');
+    }
+    const matches = () => {
+      const q = $('q').value.trim().toLowerCase(); const st = $('f-status').value;
+      return rows().filter((v) => (!st || (st === 'wait' ? !v.received : v.status === st)) && (!$('f-vendor').value || v.vendorName === $('f-vendor').value) && (!$('f-po').value || v.poId === $('f-po').value)
+        && (!q || [v.no, v.vendorName, v.poId, v.term, v.taxNo].some((x) => String(x || '').toLowerCase().includes(q))));
+    };
+    function render() {
+      const all = rows(); const list = matches();
+      $('list-sub').textContent = `${all.length} termin dari ${DB.all('purchaseOrders').length} PO · belum lunas di atas`;
+      $('rows').innerHTML = list.length ? list.map((v) => {
+        const late = v.status !== 'Paid' && v.due && v.due < MOCK.today;
+        return `<tr class="cursor-pointer hover:bg-slate-50" data-row="${esc(v.key)}">
+          <td>${View.poLink(v.poId)}<p class="mt-1.5"><span class="inline-flex rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">${esc(v.term)}</span></p></td>
+          <td><p class="text-sm font-bold text-slate-900">${esc(v.vendorName)}</p></td>
+          <td>${v.received ? `<p class="font-mono text-sm font-medium text-slate-900">${esc(v.no || 'Tanpa nomor')}</p><p class="mt-0.5 text-xs text-slate-500 num">Tgl ${UI.formatDate(v.date)}</p>` : '<span class="text-xs font-medium text-slate-500">Belum diterima</span>'}</td>
+          <td><p class="text-sm num ${late ? 'font-semibold text-red-700' : 'text-slate-900'}">${v.due ? UI.formatDate(v.due) : '—'}</p>${late ? `<p class="text-xs font-medium text-red-700">lewat ${Cal.daysBetween(v.due, MOCK.today)} hari</p>` : ''}</td>
+          <td class="r">${View.money(v.total, { cls: 'text-base' })}<p class="mt-0.5 text-xs text-slate-500">DPP ${rp(v.dpp)}</p></td>
+          <td>${View.money(v.paid, { weight: 'font-semibold' })}<p class="mt-1 whitespace-nowrap text-xs ${v.rest > 0 ? 'text-slate-500' : 'font-medium text-emerald-700'}">${v.rest > 0 ? `Sisa <span class="font-bold text-red-700 num">${rp(v.rest)}</span>` : `Lunas${v.pays.length ? ' · ' + UI.formatDate(v.pays[v.pays.length - 1].date) : ''}`}</p></td>
+          <td>${v.received ? UI.badge(v.status) : UI.badge('Menunggu invoice', { tone: 'gray', icon: 'clock' })}</td>
+          <td class="r">${canCreate && v.status !== 'Paid' ? `<button type="button" class="btn btn-primary btn-sm" data-attach="${esc(v.key)}">${icon('upload', 'w-3.5 h-3.5')}Lampirkan</button>` : ''}</td></tr>`;
+      }).join('') : `<tr><td colspan="8">${UI.emptyState({ icon: 'search', title: 'Tidak ada hasil', description: 'Ubah filter atau kata kunci pencarian.' })}</td></tr>`;
+      $('foot').textContent = `Menampilkan ${list.length} dari ${all.length} termin`;
+      kpis(all);
+    }
+    ['q', 'f-status', 'f-vendor', 'f-po'].forEach((id) => $(id).addEventListener('input', render));
+    $('rows').addEventListener('click', (e) => {
+      const at = e.target.closest('[data-attach]'); if (at) { openAttach(at.dataset.attach); return; }
+      if (e.target.closest('a, button, input, select')) return;
+      const tr = e.target.closest('tr[data-row]'); if (tr) openDetail(tr.dataset.row);
+    });
+    $('export').addEventListener('click', () => UI.exportCsv(`invoice-pembayaran-vendor-${MOCK.today}`, [['PO', 'Termin', 'Vendor', 'No. invoice vendor', 'Tgl invoice', 'Jatuh tempo', 'Total', 'Dibayar', 'Status']].concat(matches().map((v) => [v.poId, v.term, v.vendorName, v.no, v.date, v.due, v.total, v.paid, v.received ? v.status : 'Menunggu invoice']))));
+
+    function openDetail(key) {
+      const v = rows().find((x) => x.key === key); if (!v) return;
+      const po = DB.po(v.poId);
+      const steps = [
+        { t: 'Baris dibuat otomatis dari PO', d: `${esc(po.id)} · termin ${v.termNo || 1}`, done: true },
+        { t: 'Invoice vendor diterima', d: v.received ? `${esc(v.no || 'Tanpa nomor')} · ${UI.formatDate(v.date)}` : 'Lampirkan tanggal invoice', done: v.received },
+        { t: 'Verifikasi Cost Control & Budget Control', d: 'Proses eksternal, di luar sistem', ext: true },
+        { t: v.status === 'Paid' ? 'Lunas' : v.paid ? 'Dibayar sebagian' : 'Bukti pembayaran dilampirkan', d: v.paid ? `${rp(v.paid)} dari ${rp(v.total)}` : 'Belum ada pembayaran', done: v.status === 'Paid' },
+      ];
+      const dr = UI.drawer({
+        title: `${v.poId} · ${v.term}`, subtitle: `${v.received ? UI.badge(v.status) : UI.badge('Menunggu invoice', { tone: 'gray', icon: 'clock' })} <span class="ml-1">${esc(v.vendorName)}</span>`,
+        body: `<div class="space-y-6 text-sm">
+          <dl class="grid grid-cols-2 gap-x-6 gap-y-4">${[['PO terkait', View.poLink(v.poId)], ['Termin', esc(v.term)], ['No. invoice vendor', v.no ? `<span class="font-mono">${esc(v.no)}</span>` : '—'], ['Tanggal invoice', v.date ? UI.formatDate(v.date) : '—'], ['Jatuh tempo', v.due ? UI.formatDate(v.due) : '—'], ['No. faktur pajak', v.taxNo ? `<span class="font-mono">${esc(v.taxNo)}</span>` : '—'], ['Lampiran invoice', v.file ? View.fileChip(v.file) : '—'], ['Project / SO', po.soNo ? View.soLink(po.soNo) : '—']].map(([k, x]) => `<div><dt class="text-xs text-slate-500">${k}</dt><dd class="mt-1 font-medium text-slate-900">${x}</dd></div>`).join('')}</dl>
+          <div class="rounded-xl bg-slate-50 p-4 num"><div class="flex justify-between"><span class="text-slate-600">DPP</span><span>${rp(v.dpp)}</span></div><div class="mt-1 flex justify-between"><span class="text-slate-600">PPN</span><span>${rp(v.ppn)}</span></div><div class="mt-2 flex justify-between border-t border-slate-200 pt-2 font-semibold"><span>Total</span><span>${rp(v.total)}</span></div></div>
+          <div><h3 class="text-sm font-semibold text-slate-900">Tahapan proses</h3>
+            <ol class="mt-3">${steps.map((x, i) => `<li class="relative flex gap-3 pb-4 last:pb-0">${i < steps.length - 1 ? '<span class="absolute left-[11px] top-7 h-[calc(100%-22px)] w-px bg-slate-200" aria-hidden="true"></span>' : ''}
+              <span class="relative grid h-6 w-6 shrink-0 place-items-center rounded-full ${x.done ? 'bg-emerald-100 text-emerald-600' : x.ext ? 'border border-dashed border-slate-300 bg-white text-slate-400' : 'border-2 border-brand-blue bg-white'}">${x.done ? icon('check', 'w-3.5 h-3.5') : x.ext ? icon('arrowRight', 'w-3 h-3') : ''}</span>
+              <div><p class="font-medium text-slate-900">${x.t} ${x.ext ? '<span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-2xs font-medium text-slate-500">Di luar sistem</span>' : ''}</p><p class="text-xs text-slate-500">${x.d}</p></div></li>`).join('')}</ol></div>
+          <div><h3 class="text-sm font-semibold text-slate-900">Riwayat pembayaran</h3>${v.pays.length ? `<ul class="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">${v.pays.map((p) => `<li class="flex items-center justify-between gap-3 px-4 py-2.5"><div><p class="font-medium num">${rp(p.amount)}</p><p class="text-xs text-slate-500">${UI.formatDate(p.date)}${p.account ? ' · ' + esc(p.account) : ''}</p></div>${p.proof ? View.fileChip(p.proof) : ''}</li>`).join('')}</ul>` : '<p class="mt-1 text-slate-500">Belum ada pembayaran.</p>'}</div>
+        </div>`,
+        footer: canCreate && v.status !== 'Paid' ? `<button type="button" class="btn btn-primary" id="d-attach">${icon('upload')}Lampirkan invoice & bukti bayar</button>` : '',
+      });
+      const b = dr.el.querySelector('#d-attach'); if (b) b.addEventListener('click', () => { dr.close(); openAttach(key); });
+    }
+
+    function openAttach(key) {
+      const v = rows().find((x) => x.key === key); if (!v) return;
+      let dzInv; let dzPay;
+      UI.formModal({
+        title: 'Lampirkan invoice & bukti bayar', size: 'lg', description: `${v.poId} · ${v.term} · ${v.vendorName}`,
+        body: `<div class="rounded-xl bg-slate-50 px-4 py-3 text-sm num"><div class="flex justify-between"><span class="text-slate-600">Total termin (DPP + PPN)</span><b>${rp(v.total)}</b></div>${v.paid ? `<div class="mt-1 flex justify-between"><span class="text-slate-600">Sudah dibayar</span><span>${rp(v.paid)}</span></div>` : ''}<div class="mt-1 flex justify-between"><span class="text-slate-600">Sisa</span><b class="text-red-700">${rp(v.rest)}</b></div></div>
+          <div class="grid gap-5 sm:grid-cols-2">
+            <div data-field><label class="label" for="a-date">Tanggal invoice <span class="req">*</span></label><input id="a-date" type="date" class="input" required value="${v.date || MOCK.today}"></div>
+            <div><label class="label" for="a-no">No. invoice vendor <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="a-no" class="input font-mono" value="${esc(v.no)}"></div>
+            <div><label class="label" for="a-tax">No. faktur pajak <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="a-tax" class="input font-mono" value="${esc(v.taxNo)}"></div>
+            <div data-field><label class="label" for="a-paydate">Tanggal bayar <span class="req">*</span></label><input id="a-paydate" type="date" class="input" required value="${MOCK.today}"></div>
+            <div data-field class="sm:col-span-2"><label class="label" for="a-amt">Nominal dibayar <span class="req">*</span></label><input id="a-amt" data-rp inputmode="numeric" class="input num" required value="${rp(v.rest)}"><p class="hint">Default sisa tagihan. Ubah bila dibayar sebagian.</p></div>
+          </div>
+          <div id="a-dz-pay"></div>
+          <div id="a-dz-inv"></div>`,
+        submitText: 'Simpan',
+        onOpen(w) {
+          dzPay = UI.dropzone(w.querySelector('#a-dz-pay'), { label: 'Bukti pembayaran', required: true, accept: ['pdf', 'jpg', 'jpeg', 'png'], hint: 'PDF, JPG, PNG · maks. 10 MB' });
+          dzInv = UI.dropzone(w.querySelector('#a-dz-inv'), { label: v.file ? `File invoice vendor (tersimpan: ${v.file})` : 'File invoice vendor (opsional)', accept: ['pdf', 'jpg', 'jpeg', 'png'] });
+        },
+        onSubmit(f) {
+          if (!UI.validateRequired(f)) return false;
+          const amt = f.querySelector('#a-amt'); const n = UI.rpDigits(amt.value);
+          if (!n) { UI.fieldError(amt, 'Nominal wajib lebih dari Rp 0'); return false; }
+          if (n > v.rest) { UI.fieldError(amt, `Melebihi sisa tagihan ${rp(v.rest)}`); return false; }
+          if (!dzPay.files().length) { dzPay.error('Bukti pembayaran wajib dilampirkan.'); return false; }
+          const before = v.received ? v.status : 'Menunggu invoice'; const poBefore = Calc.poSummary(DB.po(v.poId)).status;
+          DB.update('vendorInvoices', (x) => Calc.viKey(x) === key, (x) => {
+            x.date = f.querySelector('#a-date').value; x.no = f.querySelector('#a-no').value.trim(); x.taxNo = f.querySelector('#a-tax').value.trim();
+            if (dzInv.files().length) x.file = dzInv.files()[0].name;
+          });
+          const pays = DB.all('vendorPayments');
+          const id = 'PAY-V-' + String(Math.max(0, ...pays.map((p) => parseInt(p.id.slice(6), 10) || 0)) + 1).padStart(4, '0');
+          DB.insert('vendorPayments', { id, viId: key, date: f.querySelector('#a-paydate').value, amount: n, account: '', proof: dzPay.files()[0].name, note: '', by: ctx.user.id, at: Cal.nowIso() });
+          const after = Calc.viStatus(DB.find('vendorInvoices', (x) => Calc.viKey(x) === key)); const poAfter = Calc.poSummary(DB.po(v.poId)).status;
+          DB.log({ action: 'Melampirkan invoice & bukti bayar vendor', docNo: v.poId, module: 'Purchase Order', reason: `${v.term} · ${rp(n)}`, changes: [{ field: 'Status invoice vendor', before, after }].concat(poBefore !== poAfter ? [{ field: `Status ${v.poId}`, before: poBefore, after: poAfter }] : []) });
+          UI.toast(`Tersimpan. ${v.term}: ${after}${poBefore !== poAfter ? ` · PO ${poAfter}` : ''}.`);
+          render(); return true;
+        },
+      });
+    }
+
+    render();
+    const preId = qs.get('id') || qs.get('vi');
+    if (preId) { const hit = rows().find((x) => x.key === preId || x.no === preId); if (hit) openDetail(hit.key); }
+  </script>
+</body>
+</html>
