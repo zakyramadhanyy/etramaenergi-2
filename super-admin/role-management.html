@@ -40,9 +40,11 @@
     const APPLIES = {
       log: ['lihat', 'export'], report: ['lihat', 'export'], approval: ['lihat', 'approve'],
       hierarki: ['lihat', 'edit'], approvalSla: ['lihat', 'edit'], dokumen: ['lihat', 'edit'],
+      // CRM: "catat keputusan" = edit (Lead); monitoring = lihat + export; pengaturan dikelola Super Admin.
+      crmDecide: ['lihat', 'edit'], crmMonitor: ['lihat', 'export'], crmConfig: ['lihat', 'buat', 'edit', 'hapus'],
     };
     const applies = (m, a) => (APPLIES[m] || ['lihat', 'buat', 'edit', 'hapus', 'export']).includes(a);
-    const GROUPS = [['Super Admin', ['master', 'user', 'role', 'hierarki', 'approvalSla', 'dokumen', 'log']], ['Finance', ['so', 'bast', 'invoice', 'piutang', 'po', 'vendorPay', 'approval', 'report']]];
+    const GROUPS = [['Super Admin', ['master', 'user', 'role', 'hierarki', 'approvalSla', 'dokumen', 'log']], ['Finance', ['so', 'bast', 'invoice', 'piutang', 'po', 'vendorPay', 'approval', 'report']], ['CRM (PRD CRM 1.0 §3.4 d)', ['crmTender', 'crmSpk', 'crmDecide', 'crmMonitor', 'crmConfig']]];
     let selected = 'R-02';
     let draft = null;
 
@@ -81,10 +83,10 @@
         <div class="card-head flex-wrap">
           <div><h2 id="matrix-title" class="card-title">${esc(r.name)}</h2><p class="mt-0.5 max-w-2xl text-sm text-slate-600">${esc(r.desc)}</p></div>
           <div class="flex gap-2">
-            ${r.builtin ? UI.disabledButton('Ubah nama & deskripsi', 'Role sistem tidak dapat diubah namanya.', 'btn btn-secondary btn-sm') + UI.disabledButton('Hapus role', 'Role sistem (Super Admin, Admin Finance) tidak dapat dihapus.', 'btn btn-secondary btn-sm') : `<button type="button" id="edit-info" class="btn btn-secondary btn-sm">Ubah nama & deskripsi</button><button type="button" id="del" class="btn btn-secondary btn-sm text-red-600">Hapus role</button>`}
+            ${r.builtin ? UI.disabledButton('Ubah nama & deskripsi', 'Role sistem tidak dapat diubah namanya.', 'btn btn-secondary btn-sm') + UI.disabledButton('Hapus role', 'Role sistem (Super Admin, Admin Finance, Admin CRM) tidak dapat dihapus.', 'btn btn-secondary btn-sm') : `<button type="button" id="edit-info" class="btn btn-secondary btn-sm">Ubah nama & deskripsi</button><button type="button" id="del" class="btn btn-secondary btn-sm text-red-600">Hapus role</button>`}
           </div>
         </div>
-        <p class="mx-5 mt-4 flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">${UI.icon(locked ? 'lock' : 'info', 'w-3.5 h-3.5 mt-px')}${locked ? 'Role sistem dikunci agar konfigurasi inti selalu dapat dikelola. Wewenang Admin Finance dibedakan oleh level hierarki, bukan permission.' : 'Role custom hanya dapat diberi izin <b class="font-semibold">Lihat</b>. Setiap perubahan tersimpan otomatis dan berlaku pada login berikutnya.'}</p>
+        <p class="mx-5 mt-4 flex items-start gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">${UI.icon(locked ? 'lock' : 'info', 'w-3.5 h-3.5 mt-px')}${locked ? 'Role sistem dikunci agar konfigurasi inti selalu dapat dikelola. Wewenang Admin Finance dan Admin CRM dibedakan oleh level hierarki (Staf / Lead / …), bukan permission. Staf CRM hanya melihat data departemennya.' : 'Role custom hanya dapat diberi izin <b class="font-semibold">Lihat</b>. Setiap perubahan tersimpan otomatis dan berlaku pada login berikutnya.'}</p>
         <div class="overflow-x-auto p-5 pt-4">
           <table class="tbl tbl-compact min-w-[640px]">
             <thead><tr><th>Menu</th>${MOCK.ACTIONS.map((a) => `<th class="!text-center">${ACTION_LABEL[a]}</th>`).join('')}</tr></thead>

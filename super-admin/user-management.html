@@ -30,7 +30,12 @@
     const ctx = Layout.init({ portal: 'super-admin', active: 'user-management', title: 'User Management', breadcrumb: ['Super Admin', 'User Management'] });
     document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = UI.icon(el.dataset.icon); });
     const { esc } = UI;
-    const RANK = { staf: 1, lead: 2, mgr_ops: 3, direktur: 4, super_admin: 0 };
+    const RANK = { staf: 1, lead: 2, mgr_ops: 3, direktur: 4, super_admin: 0, crm_admin_tender: 1, crm_staf_mkt: 1, crm_lead_sta: 2, crm_lead_mkt: 2 };
+    // PRD CRM §3.6.1 a: jabatan & departemen CRM ditambahkan pada modul User Management yang sama.
+    const DEPT = { STA: 'Sales & Tender Administration', MS: 'Marketing Specialist' };
+    const isCrmRole = (k) => !!(MOCK.roles[k] && MOCK.roles[k].portal === 'crm');
+    const levelKeys = (roleId) => (roleId === 'R-04' ? MOCK.crmRoleOrder : MOCK.financeRoleOrder);
+    const levelLabel = (k) => (isCrmRole(k) ? `${MOCK.roles[k].level} — ${MOCK.roles[k].jabatan}` : `${MOCK.roles[k].level} (rank ${MOCK.roles[k].rank})`);
     const jabatan = (u) => (MOCK.roles[u.role] ? MOCK.roles[u.role].label : '—');
     const roleName = (id) => (DB.find('rolesList', (r) => r.id === id) || { name: '—' }).name;
 
@@ -43,17 +48,17 @@
       ].join('');
     }
     const rows = () => DB.all('users').map((u) => Object.assign({}, u, {
-      jabatan: jabatan(u), level: MOCK.roles[u.role] ? MOCK.roles[u.role].level : '—', roleName: roleName(u.roleId), atasan: u.supervisorId ? DB.user(u.supervisorId).name : '—',
+      jabatan: jabatan(u), level: MOCK.roles[u.role] ? MOCK.roles[u.role].level : '—', roleName: roleName(u.roleId), atasan: u.supervisorId ? DB.user(u.supervisorId).name : '—', deptName: u.dept ? DEPT[u.dept] : '—',
     }));
 
     const table = new UI.DataTable(document.getElementById('table'), {
       data: rows(), pageSize: 10, searchPlaceholder: 'Cari nama atau email…', searchKeys: ['name', 'email', 'jabatan'],
-      filters: [{ key: 'roleName', label: 'Role', options: DB.all('rolesList').map((r) => r.name) }, { key: 'level', label: 'Level', options: ['Staff', 'Lead', 'Manager', 'Direktur'] }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
+      filters: [{ key: 'roleName', label: 'Role', options: DB.all('rolesList').map((r) => r.name) }, { key: 'level', label: 'Level', options: ['Staff', 'Staf', 'Lead', 'Manager', 'Direktur'] }, { key: 'deptName', label: 'Departemen CRM', options: Object.values(DEPT) }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
       actions: `<button type="button" class="btn btn-primary" id="add">${UI.icon('plus')}Tambah user</button>`,
       columns: [
         { key: 'name', label: 'User', sortable: true, render: (u) => `<div class="flex items-center gap-3"><span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand-navy">${esc(u.name.split(' ').slice(0, 2).map((w) => w[0]).join(''))}</span><div><p class="font-medium text-slate-900">${esc(u.name)}${u.id === ctx.user.id ? ' <span class="text-xs font-normal text-slate-500">(Anda)</span>' : ''}</p><p class="text-xs text-slate-500">${esc(u.email)}</p></div></div>` },
         { key: 'roleName', label: 'Role', sortable: true },
-        { key: 'level', label: 'Level hierarki', sortable: true, render: (u) => (u.role === 'super_admin' ? '<span class="text-slate-400">—</span>' : `<span class="inline-flex items-center gap-1.5"><span class="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-2xs text-slate-500">${MOCK.roles[u.role].rank}</span>${esc(u.level)}</span>`) },
+        { key: 'level', label: 'Level hierarki', sortable: true, render: (u) => (u.role === 'super_admin' ? '<span class="text-slate-400">—</span>' : `<span class="inline-flex items-center gap-1.5"><span class="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-2xs text-slate-500">${MOCK.roles[u.role].rank}</span>${esc(u.level)}</span>${isCrmRole(u.role) ? `<p class="mt-0.5 text-xs text-slate-500">${esc(MOCK.roles[u.role].jabatan)} · ${esc(DEPT[u.dept] || '')}</p>` : ''}`) },
         { key: 'atasan', label: 'Atasan langsung', sortable: true },
         { key: 'status', label: 'Status', render: (u) => `<div class="flex flex-col items-start gap-1">${UI.badge(u.status)}${u.mustChangePassword && !Auth.overrides()[u.id] ? UI.badge('Password sementara', { tone: 'yellow', icon: 'key' }) : ''}</div>` },
         { key: 'lastLogin', label: 'Login terakhir', sortable: true, render: (u) => (u.lastLogin ? `<span class="num">${UI.formatDateTime(u.lastLogin)}</span><p class="text-xs text-slate-500">${u.sessions || 0} sesi aktif</p>` : '<span class="text-slate-400">Belum pernah</span>') },
@@ -79,8 +84,10 @@
 
     function supervisorOptions(roleKey, current, selfId) {
       const r = RANK[roleKey] || 0;
+      // User CRM: atasan dari Lead CRM (untuk Staf) atau Direktur (untuk Lead).
+      const pool = (u) => (isCrmRole(roleKey) ? isCrmRole(u.role) || u.role === 'direktur' : !isCrmRole(u.role));
       return '<option value="">— Tidak ada —</option>' + DB.all('users')
-        .filter((u) => u.id !== selfId && u.status === 'Aktif' && u.role !== 'super_admin' && RANK[u.role] > r)
+        .filter((u) => u.id !== selfId && u.status === 'Aktif' && u.role !== 'super_admin' && RANK[u.role] > r && pool(u))
         .map((u) => `<option value="${u.id}" ${u.id === current ? 'selected' : ''}>${esc(u.name)} — ${esc(jabatan(u))}</option>`).join('');
     }
 
@@ -94,20 +101,32 @@
           <div data-field class="sm:col-span-2"><label class="label" for="u-name">Nama lengkap <span class="req">*</span></label><input id="u-name" class="input" required value="${esc(u ? u.name : '')}"></div>
           <div data-field class="sm:col-span-2"><label class="label" for="u-email">Email <span class="req">*</span></label><input id="u-email" type="email" class="input" required value="${esc(u ? u.email : '')}" placeholder="nama@etrama.co.id"><p class="hint">Harus unik. Dipakai untuk login.</p></div>
           <div data-field><label class="label" for="u-role">Role akses <span class="req">*</span></label><select id="u-role" class="input" required>${roles.map((r) => `<option value="${r.id}" ${(u ? u.roleId : 'R-02') === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
-          <div data-field id="jab-wrap"><label class="label" for="u-jab">Level hierarki <span class="req">*</span></label><select id="u-jab" class="input" required>${MOCK.financeRoleOrder.map((k) => `<option value="${k}" ${(u ? u.role : 'staf') === k ? 'selected' : ''}>${MOCK.roles[k].level} (rank ${MOCK.roles[k].rank})</option>`).join('')}</select><p class="hint">Khusus role Admin Finance — menentukan wewenang submit / review / approve.</p></div>
+          <div data-field id="jab-wrap"><label class="label" for="u-jab">Level hierarki <span class="req">*</span></label><select id="u-jab" class="input" required></select><p class="hint" id="jab-hint">Menentukan wewenang submit / review / approve.</p></div>
+          <div class="sm:col-span-2 hidden" id="dept-wrap"><p class="label">Departemen CRM</p><p id="u-dept" class="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-800"></p><p class="hint">Mengikuti jabatan: Admin Tender & Lead Sales & Tender → Sales & Tender Administration; Staf & Lead Marketing → Marketing Specialist. Staf hanya melihat data departemennya.</p></div>
           <div data-field class="sm:col-span-2" id="sup-wrap"><label class="label" for="u-sup">Atasan langsung</label><select id="u-sup" class="input"></select><p class="hint">Dipakai sistem untuk menentukan reviewer & approver. Hanya user dengan level lebih tinggi.</p></div>
         </div>`,
         submitText: u ? 'Simpan perubahan' : 'Tambah & kirim email',
         onOpen(wrap) {
           const roleSel = wrap.querySelector('#u-role'); const jab = wrap.querySelector('#u-jab'); const sup = wrap.querySelector('#u-sup');
+          const fillLevels = () => {
+            const keys = levelKeys(roleSel.value);
+            const cur = jab.value || (u ? u.role : '');
+            jab.innerHTML = keys.map((k) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(levelLabel(k))}</option>`).join('');
+            wrap.querySelector('#jab-wrap label').innerHTML = `${roleSel.value === 'R-04' ? 'Jabatan & level CRM' : 'Level hierarki'} <span class="req">*</span>`;
+            wrap.querySelector('#jab-hint').textContent = roleSel.value === 'R-04' ? 'Staf: input tender, checklist, dokumen, Lembar Review. Lead: + catat keputusan, hasil, negosiasi, serah terima.' : 'Khusus role Admin Finance — menentukan wewenang submit / review / approve.';
+          };
           const sync = () => {
             const isSA = roleSel.value === 'R-01';
             wrap.querySelector('#jab-wrap').classList.toggle('hidden', isSA);
             wrap.querySelector('#sup-wrap').classList.toggle('hidden', isSA);
             jab.required = !isSA;
-            sup.innerHTML = supervisorOptions(jab.value, u ? u.supervisorId : (jab.value === 'staf' ? 'U-004' : null), u && u.id);
+            const crm = !isSA && isCrmRole(jab.value);
+            wrap.querySelector('#dept-wrap').classList.toggle('hidden', !crm);
+            wrap.querySelector('#u-dept').textContent = crm ? DEPT[MOCK.roles[jab.value].dept] : '';
+            const defSup = jab.value === 'staf' ? 'U-004' : jab.value === 'crm_admin_tender' ? 'U-011' : jab.value === 'crm_staf_mkt' ? 'U-012' : null;
+            sup.innerHTML = supervisorOptions(jab.value, u ? u.supervisorId : defSup, u && u.id);
           };
-          roleSel.addEventListener('change', sync); jab.addEventListener('change', sync); sync();
+          roleSel.addEventListener('change', () => { jab.value = ''; fillLevels(); sync(); }); jab.addEventListener('change', sync); fillLevels(); sync();
         },
         onSubmit(form) {
           if (!UI.validateRequired(form)) return false;
@@ -118,11 +137,12 @@
           const roleId = form.querySelector('#u-role').value;
           const role = roleId === 'R-01' ? 'super_admin' : form.querySelector('#u-jab').value;
           const sup = roleId === 'R-01' ? null : (form.querySelector('#u-sup').value || null);
+          const dept = isCrmRole(role) ? MOCK.roles[role].dept : null;
           const name = form.querySelector('#u-name').value.trim();
           if (!u) {
             const nums = DB.all('users').map((x) => parseInt(x.id.slice(2), 10));
             const temp = 'Etr#' + Math.random().toString(36).slice(2, 7) + '7';
-            const nu = { id: 'U-' + String(Math.max(...nums) + 1).padStart(3, '0'), name, email: v, role, roleId, supervisorId: sup, status: 'Aktif', mustChangePassword: true, tempPassword: temp, lastLogin: null, sessions: 0 };
+            const nu = { id: 'U-' + String(Math.max(...nums) + 1).padStart(3, '0'), name, email: v, role, roleId, dept, supervisorId: sup, status: 'Aktif', mustChangePassword: true, tempPassword: temp, lastLogin: null, sessions: 0 };
             DB.insert('users', nu);
             DB.log({ action: 'Menambah user', docNo: v, module: 'User Management', changes: [{ field: 'Role', before: '—', after: `${roleName(roleId)} · ${jabatan(nu)}` }] });
             refresh();
@@ -133,9 +153,10 @@
             if (u.email !== v) changes.push({ field: 'Email', before: u.email, after: v });
             if (u.roleId !== roleId) changes.push({ field: 'Role', before: roleName(u.roleId), after: roleName(roleId) });
             if (u.role !== role) changes.push({ field: 'Level hierarki', before: jabatan(u), after: MOCK.roles[role].label });
+            if ((u.dept || null) !== dept) changes.push({ field: 'Departemen', before: u.dept ? DEPT[u.dept] : '—', after: dept ? DEPT[dept] : '—' });
             if ((u.supervisorId || null) !== sup) changes.push({ field: 'Atasan langsung', before: u.supervisorId ? DB.user(u.supervisorId).name : '—', after: sup ? DB.user(sup).name : '—' });
             if (!changes.length) { UI.toast('Tidak ada perubahan.', { type: 'info' }); return true; }
-            DB.update('users', (x) => x.id === id, (x) => Object.assign(x, { name, email: v, roleId, role, supervisorId: sup }));
+            DB.update('users', (x) => x.id === id, (x) => Object.assign(x, { name, email: v, roleId, role, dept, supervisorId: sup }));
             DB.log({ action: 'Mengubah user', docNo: v, module: 'User Management', changes });
             UI.toast('Perubahan user disimpan. Berlaku pada login berikutnya.');
             refresh();

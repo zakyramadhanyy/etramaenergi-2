@@ -66,8 +66,9 @@
     const params = new URLSearchParams(location.search);
     const portal = params.get('portal');
     const chip = document.getElementById('portal-chip');
-    if (portal === 'super-admin' || portal === 'finance') {
-      chip.innerHTML = `${UI.icon(portal === 'finance' ? 'briefcase' : 'key', 'w-3.5 h-3.5')}Portal ${portal === 'finance' ? 'Finance' : 'Super Admin'} <a href="../portal.html" class="ml-1 font-medium text-brand-blue underline-offset-2 hover:underline">Ganti</a>`;
+    const PORTALS = { 'super-admin': ['key', 'Super Admin'], finance: ['briefcase', 'Finance'], crm: ['target', 'CRM'] };
+    if (PORTALS[portal]) {
+      chip.innerHTML = `${UI.icon(PORTALS[portal][0], 'w-3.5 h-3.5')}Portal ${PORTALS[portal][1]} <a href="../portal.html" class="ml-1 font-medium text-brand-blue underline-offset-2 hover:underline">Ganti</a>`;
     } else chip.remove();
 
     // Pesan setelah logout / reset password
@@ -139,7 +140,10 @@
         // ASUMSI: pesan untuk user nonaktif tidak ditentukan PRD (US-SA-08: user nonaktif tidak bisa login).
         if (user.status === 'Nonaktif') { showError('Akun Anda nonaktif. Hubungi Super Admin.'); return; }
         Auth.login(user);
-        window.location.href = Auth.needsPasswordChange(user) ? 'ganti-password.html' : Auth.homeFor(user);
+        // Super Admin dapat masuk ke portal CRM (PRD CRM §3.4: Super Admin mengakses seluruh fitur CRM).
+        if (portal === 'crm' && user.role === 'super_admin') UI.store.set(Auth.keys.viewAsCrm, 'super_admin');
+        const home = portal === 'crm' && user.role === 'super_admin' ? Auth.url('crm/dashboard.html') : Auth.homeFor(user);
+        window.location.href = Auth.needsPasswordChange(user) ? 'ganti-password.html' : home;
       }, 450);
     });
   </script>

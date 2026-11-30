@@ -21,14 +21,17 @@
       'approval-setting', 'sla-reminder', 'pengaturan-dokumen', 'log-history', 'profil'].map((p) => `super-admin/${p}.html`),
     ...['dashboard', 'sales-order-list', 'sales-order-form', 'sales-order-detail', 'bast', 'invoice-list', 'invoice-detail', 'piutang',
       'piutang-detail', 'approval', 'notifikasi', 'report-sales-order', 'report-piutang', 'po-list', 'po-form', 'invoice-vendor',
-      'pembayaran-vendor', 'profil'].map((p) => `finance/${p}.html`),
+      'pembayaran-vendor', 'profil', 'spk-inbox'].map((p) => `finance/${p}.html`),
+    ...['crm-reviewer', 'crm-checklist', 'crm-sla'].map((p) => `super-admin/${p}.html`),
+    ...['dashboard', 'tender-list', 'tender-detail', 'spk-list', 'spk-form', 'spk-detail', 'lembar-review', 'report', 'notifikasi', 'profil'].map((p) => `crm/${p}.html`),
   ]);
   const isBuilt = (href) => BUILT_PAGES.has(String(href).split('?')[0].split('#')[0]);
 
   /* =====================================================================
    * Auth (simulasi) — tidak ada server; password override disimpan di localStorage.
    * ===================================================================== */
-  const K = { session: 'etrama.session', viewAs: 'etrama.viewAs', pw: 'etrama.passwords', reset: 'etrama.resetToken', read: 'etrama.notif.read' };
+  const K = { session: 'etrama.session', viewAs: 'etrama.viewAs', viewAsCrm: 'etrama.viewAs.crm', pw: 'etrama.passwords', reset: 'etrama.resetToken', read: 'etrama.notif.read' };
+  const HOME = { 'super-admin': 'super-admin/dashboard.html', finance: 'finance/dashboard.html', crm: 'crm/dashboard.html' };
 
   // User dibaca dari DB (domain.js) bila tersedia, agar user baru dari User Management bisa login.
   const allUsers = () => (window.DB ? DB.all('users') : MOCK.users);
@@ -54,6 +57,7 @@
         DB.update('users', (u) => u.id === user.id, (u) => { u.lastLogin = Cal.nowIso(); u.sessions = (u.sessions || 0) + 1; });
       }
       if (MOCK.roles[user.role].portal === 'finance') store.set(K.viewAs, user.role);
+      if (MOCK.roles[user.role].portal === 'crm') store.set(K.viewAsCrm, user.role);
     },
     logout(user) {
       const u = user || this.sessionUser();
@@ -61,7 +65,7 @@
       store.remove(K.session);
     },
     sessionUser() { const s = store.get(K.session, null); return s ? this.byId(s.userId) : null; },
-    homeFor(user) { return url(MOCK.roles[user.role].portal === 'super-admin' ? 'super-admin/dashboard.html' : 'finance/dashboard.html'); },
+    homeFor(user) { return url(HOME[MOCK.roles[user.role].portal] || HOME.finance); },
     url,
     keys: K,
   };
@@ -79,6 +83,13 @@
   function resolveUser(portal) {
     const sess = Auth.sessionUser();
     if (portal === 'super-admin') return sess && sess.role === 'super_admin' ? sess : representative('super_admin');
+    if (portal === 'crm') {
+      // CRM: Staf / Lead per departemen + Super Admin (PRD CRM §3.4: Super Admin mengakses seluruh fitur CRM).
+      const order = MOCK.crmRoleOrder.concat('super_admin');
+      let r = store.get(K.viewAsCrm, null);
+      if (!order.includes(r)) r = sess && order.includes(sess.role) ? sess.role : 'crm_admin_tender';
+      return sess && sess.role === r ? sess : representative(r);
+    }
     let role = store.get(K.viewAs, null);
     if (!MOCK.financeRoleOrder.includes(role)) role = sess && MOCK.financeRoleOrder.includes(sess.role) ? sess.role : 'staf';
     return sess && sess.role === role ? sess : representative(role);
@@ -113,10 +124,31 @@
         ],
       },
       {
+        // PRD CRM §3.6.1: tambahan Super Admin 1.1 — jabatan & role CRM memakai User/Role Management di atas.
+        section: 'Pengaturan CRM', items: [
+          { id: 'crm-reviewer', label: 'Reviewer & Poin Review', icon: 'clipboard', href: 'super-admin/crm-reviewer.html' },
+          { id: 'crm-checklist', label: 'Template Checklist', icon: 'checkCheck', href: 'super-admin/crm-checklist.html' },
+          { id: 'crm-sla', label: 'SLA CRM', icon: 'clock', href: 'super-admin/crm-sla.html' },
+        ],
+      },
+      {
         section: 'Log', items: [
           { id: 'log-history', label: 'Log History', icon: 'history', href: 'super-admin/log-history.html' },
         ],
       },
+    ],
+    // CRM Module 1.0 (PRD CRM §3.1). Site survey, proposal, klarifikasi & negosiasi ada di dalam detail tender.
+    crm: [
+      { section: 'Utama', items: [{ id: 'dashboard', label: 'Monitoring', icon: 'dashboard', perm: 'crmMonitor', href: 'crm/dashboard.html' }] },
+      {
+        section: 'Penjualan & Tender', items: [
+          { id: 'tender-list', label: 'Tender', icon: 'target', perm: 'crmTender', href: 'crm/tender-list.html', count: 'crmTender' },
+          { id: 'spk-list', label: 'SPK / PKS', icon: 'fileText', perm: 'crmSpk', href: 'crm/spk-list.html', count: 'crmSpk' },
+        ],
+      },
+      { section: 'Report', items: [{ id: 'report', label: 'Report Tender & SPK/PKS', icon: 'chart', perm: 'crmReport', href: 'crm/report.html' }] },
+      // Lead CRM: Lihat pengaturan (jabatan, template, reviewer, poin review, SLA) — dikelola Super Admin.
+      { section: 'Pengaturan', items: [{ id: 'crm-config', label: 'Pengaturan CRM', icon: 'sliders', perm: 'crmConfig', href: 'super-admin/crm-reviewer.html?portal=crm' }] },
     ],
     finance: [
       {
@@ -129,7 +161,7 @@
         // Feedback klien #9: section "Transaksi" → "Penjualan & Penagihan", "Vendor" → "Pembelian Vendor".
         // Feedback #13: level atas (Lead, Manager, Direktur) juga melihat menu Invoice (mode lihat).
         section: 'Penjualan & Penagihan', items: [
-          { id: 'sales-order-list', label: 'Sales Order', icon: 'fileText', perm: 'so', href: 'finance/sales-order-list.html' },
+          { id: 'sales-order-list', label: 'Sales Order', icon: 'fileText', perm: 'so', href: 'finance/sales-order-list.html', count: 'spkInbox' },
           { id: 'bast', label: 'BAST', icon: 'clipboard', perm: 'bast', href: 'finance/bast.html' },
           { id: 'invoice', label: 'Invoice', icon: 'receipt', perm: 'invoice', href: 'finance/invoice-list.html' },
           { id: 'piutang', label: 'Piutang', icon: 'coins', perm: 'piutang', href: 'finance/piutang.html' },
@@ -150,7 +182,8 @@
     ],
   };
   // Halaman turunan yang menyorot item menu induknya.
-  const ACTIVE_ALIAS = { 'po-form': 'po-list', 'invoice-vendor': 'po-list', 'pembayaran-vendor': 'po-list', 'sales-order-form': 'sales-order-list' };
+  const ACTIVE_ALIAS = { 'po-form': 'po-list', 'invoice-vendor': 'po-list', 'pembayaran-vendor': 'po-list', 'sales-order-form': 'sales-order-list', 'spk-inbox': 'sales-order-list', 'tender-detail': 'tender-list', 'spk-form': 'spk-list', 'spk-detail': 'spk-list' };
+  const PORTAL_LABEL = { 'super-admin': ['Super Admin', 'Konfigurasi'], finance: ['Finance', 'Finance Module 1.0'], crm: ['CRM', 'CRM Module 1.0'] };
 
   const ctx = { portal: null, user: null, perms: {} };
 
@@ -168,9 +201,18 @@
   function navLink(item, active) {
     const isActive = item.id === (ACTIVE_ALIAS[active] || active);
     let trail = '';
+    const countPill = (n, title) => `<span class="ml-auto rounded-full bg-brand-blue px-1.5 text-2xs font-medium leading-5 text-white num" title="${esc(title)}">${n}</span>`;
     if (item.count === 'approval' && window.DB && Flow.myReviewStatus(ctx.user.role)) {
       const n = DB.all('invoices').filter((i) => i.status === Flow.myReviewStatus(ctx.user.role)).length;
-      if (n) trail = `<span class="ml-auto rounded-full bg-brand-blue px-1.5 text-2xs font-medium leading-5 text-white num">${n}</span>`;
+      if (n) trail = countPill(n, 'Menunggu review Anda');
+    } else if (item.count === 'spkInbox' && window.DB && ctx.perms.so) {
+      // Kotak Masuk SPK/PKS dari CRM: dokumen Disahkan yang belum dibuat Sales Order.
+      const n = (DB.all('spks') || []).filter((x) => x.status === 'Disahkan' && !x.soNo).length;
+      if (n) trail = countPill(n, `${n} SPK/PKS di Kotak Masuk`);
+    } else if ((item.count === 'crmTender' || item.count === 'crmSpk') && window.CRM) {
+      const list = CRM.visible(DB.all(item.count === 'crmTender' ? 'tenders' : 'spks'), ctx.user);
+      const n = list.filter((r) => (item.count === 'crmTender' ? CRM.tenderTasks(r) : CRM.spkTasks(r)).some((k) => k.deadline && k.state.overdue)).length;
+      if (n) trail = `<span class="ml-auto rounded-full bg-red-500 px-1.5 text-2xs font-medium leading-5 text-white num" title="${n} dokumen melewati SLA">${n}</span>`;
     } else if (ctx.portal === 'finance' && item.perm && ctx.perms[item.perm] === 'lihat') {
       trail = '<span class="ml-auto text-2xs font-medium text-slate-400" title="Role ini hanya dapat melihat">Lihat</span>';
     }
@@ -186,7 +228,8 @@
       return `<p class="nav-section">${esc(s.section)}</p><ul class="space-y-1">${items.map((m) => `<li>${navLink(m, active)}</li>`).join('')}</ul>`;
     }).join('');
     const u = ctx.user;
-    const profileHref = portal === 'super-admin' ? 'super-admin/profil.html' : 'finance/profil.html';
+    const profileHref = `${portal}/profil.html`;
+    const [pTitle, pSub] = PORTAL_LABEL[portal];
     return `
       <div class="px-4 pt-6">
         <div class="flex items-center justify-between gap-3 px-2">
@@ -194,7 +237,7 @@
           <button type="button" class="btn btn-ghost btn-sm btn-icon lg:hidden" data-sidebar-close aria-label="Tutup menu">${icon('x', 'w-5 h-5')}</button>
         </div>
         <a href="${url('portal.html')}" class="mt-5 flex items-center gap-3 rounded-xl border border-line bg-white px-3.5 py-2.5 hover:bg-slate-50" title="Ganti portal">
-          <span class="min-w-0 flex-1 leading-tight"><span class="block truncate text-sm font-bold text-slate-900">${portal === 'super-admin' ? 'Super Admin' : 'Finance'}</span><span class="block truncate text-xs text-slate-500">${portal === 'super-admin' ? 'Konfigurasi' : 'Finance Module 1.0'}</span></span>
+          <span class="min-w-0 flex-1 leading-tight"><span class="block truncate text-sm font-bold text-slate-900">${pTitle}</span><span class="block truncate text-xs text-slate-500">${pSub}</span></span>
           <span class="text-slate-500">${icon('chevronsUpDown', 'w-4 h-4')}</span><span class="sr-only">Ganti portal</span>
         </a>
       </div>
@@ -208,7 +251,7 @@
             ${icon('chevronRight', 'w-4 h-4 text-slate-400')}
           </button>
           <div id="profile-panel" class="absolute bottom-full left-0 z-40 mb-2 hidden w-full rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
-            <div class="px-2.5 pb-2.5 pt-1.5"><p class="text-xs text-slate-500">Masuk sebagai</p><p class="text-sm font-medium text-slate-900">${esc(MOCK.roles[u.role].label)}</p><p class="text-xs text-slate-500">Level ${esc(MOCK.roles[u.role].level)}</p></div>
+            <div class="px-2.5 pb-2.5 pt-1.5"><p class="text-xs text-slate-500">Masuk sebagai</p><p class="text-sm font-medium text-slate-900">${esc(MOCK.roles[u.role].label)}</p><p class="text-xs text-slate-500">Level ${esc(MOCK.roles[u.role].level)}${u.dept && window.CRM ? ` · ${esc(CRM.DEPTS[u.dept])}` : ''}</p></div>
             <div class="h-px bg-slate-200"></div>
             <a href="${url(profileHref)}" class="mt-1 flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-50">${icon('user', 'w-4 h-4 text-slate-500')}Profil & password</a>
             <a href="${url('portal.html')}" class="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-slate-700 hover:bg-slate-50">${icon('chevronsUpDown', 'w-4 h-4 text-slate-500')}Ganti portal</a>
@@ -220,6 +263,7 @@
   }
 
   /* ---------- Header ---------- */
+  const viewAsOrder = () => (ctx.portal === 'finance' ? MOCK.financeRoleOrder : ctx.portal === 'crm' ? MOCK.crmRoleOrder.concat('super_admin') : null);
   function renderHeader(opts) {
     const u = ctx.user;
     // Headline 20 · bold, sub 14 (greeting) / breadcrumb 12.
@@ -228,11 +272,13 @@
       : `<span class="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-line bg-white text-slate-700">${icon(opts.icon || 'dashboard', 'w-5 h-5')}</span>
          <div class="min-w-0"><h1 class="truncate text-xl font-bold text-slate-900">${esc(opts.title || '')}</h1>
          <nav aria-label="Breadcrumb"><ol class="flex items-center gap-1 truncate text-xs text-slate-500">${(opts.breadcrumb || []).map((c, i, arr) => `<li class="flex items-center gap-1">${i ? '<span aria-hidden="true" class="text-slate-300">/</span>' : ''}<span ${i === arr.length - 1 ? 'aria-current="page" class="font-medium text-slate-700"' : ''}>${esc(c)}</span></li>`).join('')}</ol></nav></div>`;
-    const viewAs = ctx.portal === 'finance' ? `
-      <label class="relative hidden h-11 items-center rounded-xl border border-line bg-white pl-3 text-sm text-slate-600 hover:bg-slate-50 md:flex" title="Simulasi: lihat sebagai level lain">
+    const order = viewAsOrder();
+    const optLabel = (k) => esc(k === 'super_admin' ? 'Super Admin' : MOCK.roles[k].short || MOCK.roles[k].label) + (ctx.portal === 'crm' && MOCK.roles[k].dept ? ` · ${MOCK.roles[k].dept === 'MS' ? 'Marketing' : 'Sales & Tender'}` : '');
+    const viewAs = order ? `
+      <label class="relative hidden h-11 items-center rounded-xl border border-line bg-white pl-3 text-sm text-slate-600 hover:bg-slate-50 md:flex" title="Simulasi: lihat sebagai ${ctx.portal === 'crm' ? 'jabatan / departemen' : 'level'} lain">
         ${icon('users', 'w-[18px] h-[18px] text-slate-500')}<span class="sr-only">Lihat sebagai</span>
         <select id="view-as" class="h-full appearance-none rounded-xl border-0 bg-transparent py-0 pl-2 pr-8 text-sm font-semibold text-slate-800 focus:ring-0">
-          ${MOCK.financeRoleOrder.map((k) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>Lihat sebagai: ${esc(MOCK.roles[k].short || MOCK.roles[k].label)}</option>`).join('')}
+          ${order.map((k) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>Lihat sebagai: ${ctx.portal === 'crm' ? optLabel(k).replace(/ · (Marketing|Sales & Tender)$/, '') : optLabel(k)}</option>`).join('')}
         </select>
       </label>` : '';
     return `
@@ -251,7 +297,7 @@
           ${typeof opts.actions === 'function' ? opts.actions(ctx) : (opts.actions || '')}
         </div>
       </div>
-      ${ctx.portal === 'finance' ? `<div class="px-4 pb-3 sm:px-6 md:hidden"><label for="view-as-mobile" class="sr-only">Lihat sebagai</label><select id="view-as-mobile" class="input !mt-0">${MOCK.financeRoleOrder.map((k) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>Lihat sebagai: ${esc(MOCK.roles[k].short || MOCK.roles[k].label)}</option>`).join('')}</select></div>` : ''}`;
+      ${order ? `<div class="px-4 pb-3 sm:px-6 md:hidden"><label for="view-as-mobile" class="sr-only">Lihat sebagai</label><select id="view-as-mobile" class="input !mt-0">${order.map((k) => `<option value="${k}" ${k === u.role ? 'selected' : ''}>Lihat sebagai: ${optLabel(k)}</option>`).join('')}</select></div>` : ''}`;
   }
 
   /**
@@ -292,12 +338,21 @@
     reminder: { ic: 'bell', cls: 'bg-amber-50 text-amber-700', label: 'Reminder' },
     sla: { ic: 'alert', cls: 'bg-red-50 text-red-600', label: 'Lewat SLA' },
     eskalasi: { ic: 'arrowUp', cls: 'bg-orange-50 text-orange-700', label: 'Eskalasi' },
+    // CRM (PRD CRM §3.6.2 g) + serah terima SPK/PKS ke Finance
+    tender: { ic: 'target', cls: 'bg-blue-50 text-blue-700', label: 'Tender' },
+    survey: { ic: 'mapPin', cls: 'bg-sky-50 text-sky-700', label: 'Site survey' },
+    deadline: { ic: 'clock', cls: 'bg-amber-50 text-amber-700', label: 'Mendekati batas' },
+    spk: { ic: 'fileText', cls: 'bg-emerald-50 text-emerald-700', label: 'SPK/PKS' },
+    serah: { ic: 'handshake', cls: 'bg-emerald-50 text-emerald-700', label: 'Serah terima' },
   };
+  const CRM_ROLES = () => MOCK.crmRoleOrder;
   function myNotifications() {
     const readIds = new Set(store.get(K.read, []));
-    if (ctx.portal !== 'finance') return [];
+    if (ctx.portal === 'super-admin') return [];
+    // Super Admin yang membuka portal CRM melihat seluruh notifikasi CRM.
+    const mine = (n) => (ctx.portal === 'crm' && ctx.user.role === 'super_admin' ? n.roles.some((r) => CRM_ROLES().includes(r)) : n.roles.includes(ctx.user.role));
     return (window.DB ? DB.all('notifications') : MOCK.notifications)
-      .filter((n) => n.roles.includes(ctx.user.role))
+      .filter(mine)
       .map((n) => Object.assign({}, n, { read: n.read || readIds.has(n.id) }))
       .sort((a, b) => new Date(b.time) - new Date(a.time));
   }
@@ -316,7 +371,7 @@
     btn.setAttribute('aria-label', unread ? `Notifikasi, ${unread} belum dibaca` : 'Notifikasi, tidak ada yang belum dibaca');
 
     const items = list.slice(0, 6).map((n) => {
-      const t = NOTIF_TYPE[n.type];
+      const t = NOTIF_TYPE[n.type] || NOTIF_TYPE.review;
       return `<li>
         <a href="${url(n.href)}" data-notif="${n.id}" data-path="${esc(n.href)}" class="flex gap-3 rounded-xl px-3 py-2.5 hover:bg-slate-50">
           <span class="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full ${t.cls}">${icon(t.ic)}</span>
@@ -339,7 +394,7 @@
       ${list.length
     ? `<ul class="max-h-[420px] space-y-0.5 overflow-y-auto px-1.5 pb-1.5">${items}</ul>`
     : UI.emptyState({ icon: 'bell', title: 'Tidak ada notifikasi', description: ctx.portal === 'super-admin' ? 'Super Admin tidak menerima notifikasi transaksi.' : 'Notifikasi tugas dan pengingat akan muncul di sini.' })}
-      ${ctx.portal === 'finance' ? `<div class="border-t border-slate-200 p-2"><a href="${url('finance/notifikasi.html')}" data-path="finance/notifikasi.html" class="btn btn-secondary w-full">Lihat semua notifikasi</a></div>` : ''}`;
+      ${ctx.portal !== 'super-admin' ? `<div class="border-t border-slate-200 p-2"><a href="${url(`${ctx.portal}/notifikasi.html`)}" data-path="${ctx.portal}/notifikasi.html" class="btn btn-secondary w-full">Lihat semua notifikasi</a></div>` : ''}`;
 
     document.getElementById('notif-read-all').addEventListener('click', () => {
       markRead(list.map((n) => n.id));
@@ -358,6 +413,9 @@
       ...DB.all('salesOrders').map((s) => ({ title: s.no, sub: `${DB.client(s.clientCode).name} · ${s.project}`, href: `finance/sales-order-detail.html?no=${encodeURIComponent(s.no)}`, ic: 'fileText' })),
       ...DB.all('invoices').map((i) => ({ title: i.no + (i.rev ? ` Rev.${i.rev}` : ''), sub: `Invoice · ${i.status}`, href: `finance/invoice-detail.html?no=${encodeURIComponent(i.no)}`, ic: 'receipt' })),
       ...DB.all('purchaseOrders').map((p) => ({ title: p.id, sub: `PO · ${DB.vendor(p.vendorCode).name}`, href: 'finance/po-list.html', ic: 'cart' })),
+    ] : ctx.portal === 'crm' && window.CRM ? [
+      ...CRM.visible(DB.all('tenders'), ctx.user).map((t) => ({ title: t.name, sub: `${t.id} · ${CRM.clientName(t.clientCode)} · ${t.status}`, href: `crm/tender-detail.html?id=${t.id}`, ic: 'target' })),
+      ...CRM.visible(DB.all('spks'), ctx.user).map((s) => ({ title: s.docNo || s.id, sub: `${s.docType || 'Draft'} · ${CRM.clientName(s.clientCode)} · ${s.status}`, href: `crm/spk-detail.html?id=${s.id}`, ic: 'fileText' })),
     ] : window.DB ? [
       ...DB.all('clients').map((c) => ({ title: c.name, sub: `Client ${c.code}`, href: 'super-admin/master-client.html', ic: 'briefcase' })),
       ...DB.all('users').map((u) => ({ title: u.name, sub: `User · ${u.email}`, href: 'super-admin/user-management.html', ic: 'user' })),
@@ -365,7 +423,7 @@
     const all = menu.concat(docs);
     const m = UI.formModal({
       title: 'Cari', submitText: '', cancelText: 'Tutup',
-      body: `<label for="q-search" class="sr-only">Cari menu atau dokumen</label><div class="relative"><span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">${icon('search')}</span><input id="q-search" class="input !mt-0 !pl-9" placeholder="${ctx.portal === 'finance' ? 'Cari menu, no. SO, no. invoice, client…' : 'Cari menu, client, user…'}" autocomplete="off" autofocus></div><ul id="q-res" class="-mx-2 max-h-[50vh] space-y-0.5 overflow-y-auto" role="listbox"></ul>`,
+      body: `<label for="q-search" class="sr-only">Cari menu atau dokumen</label><div class="relative"><span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">${icon('search')}</span><input id="q-search" class="input !mt-0 !pl-9" placeholder="${ctx.portal === 'finance' ? 'Cari menu, no. SO, no. invoice, client…' : ctx.portal === 'crm' ? 'Cari menu, nama tender, no. SPK/PKS…' : 'Cari menu, client, user…'}" autocomplete="off" autofocus></div><ul id="q-res" class="-mx-2 max-h-[50vh] space-y-0.5 overflow-y-auto" role="listbox"></ul>`,
       onOpen(w) {
         const input = w.querySelector('#q-search'); const res = w.querySelector('#q-res');
         const draw = () => {
@@ -448,9 +506,9 @@
     if (b) b.addEventListener('click', async () => {
       const r = await UI.confirm({ title: 'Reset data demo?', message: 'Semua perubahan simulasi (SO, invoice, master data, log, setting) dikembalikan ke data awal. Anda tetap login.', confirmText: 'Reset', tone: 'warning' });
       if (!r.confirmed) return;
-      const sess = store.get(K.session, null); const view = store.get(K.viewAs, null);
+      const sess = store.get(K.session, null); const view = store.get(K.viewAs, null); const viewCrm = store.get(K.viewAsCrm, null);
       if (window.DB) DB.reset();
-      if (sess) store.set(K.session, sess); if (view) store.set(K.viewAs, view);
+      if (sess) store.set(K.session, sess); if (view) store.set(K.viewAs, view); if (viewCrm) store.set(K.viewAsCrm, viewCrm);
       window.location.reload();
     });
   }
@@ -459,7 +517,7 @@
     ['view-as', 'view-as-mobile'].forEach((id) => {
       const sel = document.getElementById(id);
       if (!sel) return;
-      sel.addEventListener('change', () => { store.set(K.viewAs, sel.value); window.location.reload(); });
+      sel.addEventListener('change', () => { store.set(ctx.portal === 'crm' ? K.viewAsCrm : K.viewAs, sel.value); window.location.reload(); });
     });
   }
 
@@ -508,7 +566,7 @@
     document.body.prepend(...shell.childNodes);
 
     const slot = document.getElementById('page-slot');
-    const pageAllowed = !opts.perm || (opts.need ? ctx.perms[opts.perm] === opts.need : !!ctx.perms[opts.perm]);
+    const pageAllowed = !opts.perm || (opts.need ? [].concat(opts.need).includes(ctx.perms[opts.perm]) : !!ctx.perms[opts.perm]);
     ctx.allowed = !!pageAllowed;
     if (pageAllowed) slot.appendChild(content);
     else {
@@ -516,7 +574,7 @@
       slot.innerHTML = `<div class="card">${UI.emptyState({ icon: 'lock', title: 'Anda tidak memiliki akses ke halaman ini', description: opts.need ? `Halaman ini hanya untuk role dengan akses "${opts.need}". ${MOCK.roles[ctx.user.role].label} memiliki akses ${ctx.perms[opts.perm] || 'tidak ada'}.` : `Role ${MOCK.roles[ctx.user.role].label} tidak memiliki izin untuk menu ini. Hubungi Super Admin bila perlu akses.`, action: { label: 'Kembali ke Dashboard', href: url(`${opts.portal}/dashboard.html`) } })}</div>`;
     }
 
-    document.title = `${opts.title} · ETrama ${opts.portal === 'super-admin' ? 'Super Admin' : 'Finance'}`;
+    document.title = `${opts.title} · ETrama ${PORTAL_LABEL[opts.portal][0]}`;
 
     bindSidebar();
     bindDropdown(document.getElementById('notif-btn'), document.getElementById('notif-panel'));
@@ -579,7 +637,7 @@
     user: () => ctx.user,
     perms: () => ctx.perms,
     /** Layout.can('invoice', 'buat') → true untuk Staf Finance */
-    can: (perm, level) => (level ? ctx.perms[perm] === level : !!ctx.perms[perm]),
+    can: (perm, level) => (level ? [].concat(level).includes(ctx.perms[perm]) : !!ctx.perms[perm]),
     roleLabel,
   };
 })();

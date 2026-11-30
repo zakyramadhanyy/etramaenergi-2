@@ -16,6 +16,7 @@
   <main id="page-content" class="space-y-6">
     <!-- Wizard 2 langkah (sesuai fe_etrama): 1) header + item, 2) Term of Payment.
          UX: chunking (Miller) + goal-gradient — user fokus satu kelompok keputusan per langkah. -->
+    <div id="spk-banner"></div>
     <ol id="stepper" class="flex flex-wrap items-center gap-2 text-sm" aria-label="Langkah input Sales Order"></ol>
     <div id="late-banner" class="hidden"></div>
     <form id="so-form" novalidate class="space-y-5">
@@ -86,6 +87,7 @@
   <script src="../assets/js/mock-data.js"></script>
   <script src="../assets/js/ui.js"></script>
   <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
   <script src="../assets/js/layout.js"></script>
   <script>
     const ctx = Layout.init({ portal: 'finance', active: 'sales-order-form', title: 'Input Sales Order', breadcrumb: ['Finance', 'Sales Order', 'Input'], perm: 'so', need: 'buat' });
@@ -95,6 +97,13 @@
     const $ = (id) => document.getElementById(id);
     const editNo = new URLSearchParams(location.search).get('no');
     const editing = editNo ? DB.so(editNo) : null;
+    // Sumber dari Kotak Masuk SPK/PKS (CRM): SPK/PKS Disahkan yang belum punya Sales Order (PRD CRM §3.6.2 e).
+    const spkId = !editing ? new URLSearchParams(location.search).get('spk') : null;
+    const spkSrc = spkId ? CRM.spk(spkId) : null;
+    const spkOk = !!(spkSrc && spkSrc.status === 'Disahkan' && !spkSrc.soNo);
+    if (spkId && !spkOk) {
+      $('spk-banner').innerHTML = `<div class="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">${icon('alert', 'w-4 h-4 mt-0.5')}<p>${spkSrc && spkSrc.soNo ? `SPK/PKS ini sudah terhubung ke ${View.soLink(spkSrc.soNo)}. Satu SPK/PKS hanya untuk satu Sales Order.` : 'SPK/PKS tidak ditemukan atau belum berstatus Disahkan.'} Form diisi manual.</p></div>`;
+    }
     document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon, 'w-4 h-4'); });
 
     const S = DB.settings();
@@ -144,6 +153,7 @@
     function renderTotals() {
       const t = totals();
       $('s-dpp').textContent = rp(t.dpp); $('s-ppn').textContent = rp(t.ppn); $('s-total').textContent = rp(t.total);
+      if (typeof spkValueCheck === 'function') spkValueCheck();
       state.top.forEach((r) => { if (!r.amountManual) r.amount = r.pct == null ? 0 : Math.round(t.total * r.pct / 100); });
       if (['ai', 'manual'].includes(state.mode)) syncTopAmounts();
       validate();
@@ -362,6 +372,7 @@
       const soApproval = S.approval.docs.find((d) => d.key === 'so').layers.some((l) => l.active);
       const r = await UI.confirm({ title: editing ? `Simpan revisi ${soNo}?` : `Simpan ${soNo}?`, message: `Nilai kontrak ${rp(t.total)} dengan ${state.top.length} termin. ${soApproval ? 'SO akan menunggu approval sesuai setting.' : 'SO disimpan dengan status Aktif tanpa approval (dokumen sudah disetujui klien).'}`, confirmText: 'Simpan', note: editing ? { required: true, label: 'Alasan revisi', placeholder: 'mis. adendum kontrak nilai item' } : null });
       if (!r.confirmed) return;
+      if (spkOk && CRM.spk(spkId).soNo) { UI.toast(`SPK/PKS ini sudah dibuat Sales Order ${CRM.spk(spkId).soNo}.`, { type: 'error' }); return; }
       const so = {
         no: soNo, docType: document.querySelector('[name="docType"]:checked').value, clientDocNo: $('f-docno').value.trim(), approvedDate: $('f-approved').value, receivedDate: $('f-received').value,
         clientCode: $('f-client').value, bdId: $('f-bd').value, project: $('f-project').value.trim(), location: $('f-location').value.trim(), kwp: Number($('f-kwp').value) || null, soDate: $('f-sodate').value,
@@ -371,11 +382,15 @@
         status: soApproval ? 'Menunggu Approval' : 'Aktif', createdBy: editing ? editing.createdBy : ctx.user.id, createdAt: editing ? editing.createdAt : Cal.nowIso(),
         files: dzDoc.files().map((f) => f.name).concat(editing && !dzDoc.files().length ? editing.files : []), guarantee: dzGuar.files().map((f) => f.name).concat(editing && !dzGuar.files().length ? editing.guarantee : []),
       };
+      if (spkOk) Object.assign(so, { source: 'CRM', spkId });
+      if (editing && editing.spkId) Object.assign(so, { source: editing.source, spkId: editing.spkId });
       if (editing) {
         DB.update('salesOrders', (s) => s.no === soNo, (s) => Object.assign(s, so));
         DB.log({ action: 'Revisi Sales Order', docNo: soNo, module: 'Sales Order', reason: r.note, changes: [{ field: 'Nilai kontrak', before: rp(Calc.soTotals(editing).total), after: rp(t.total) }] });
       } else {
         DB.insert('salesOrders', so);
+        // Serah terima selesai: SPK/PKS → SO Dibuat + tautan (satu SPK/PKS ↔ satu SO).
+        if (spkOk) CRM.Finance.linkSo(spkId, soNo, ctx.user);
         DB.log({ action: 'Membuat Sales Order', docNo: soNo, module: 'Sales Order', reason: late ? 'Dokumen diterima > H+1 dari Staf BD' : '', changes: [{ field: 'ToP', before: so.topSource === 'AI' ? 'Hasil AI: ' + state.ai.map((x) => (x.pct == null ? '?' : x.pct) + '%').join(' / ') : '—', after: 'Final: ' + so.top.map((x) => x.pct + '%').join(' / ') }] });
         // Jadwal invoice: termin berpemicu tanggal langsung dibuat draft-nya.
         if (so.status === 'Aktif') {
@@ -389,6 +404,43 @@
       }
       location.href = `sales-order-detail.html?no=${encodeURIComponent(soNo)}&saved=1`;
     });
+
+    /* ---------- Prefill dari SPK/PKS (CRM) ----------
+     * Terisi otomatis: client, nomor & jenis dokumen, nama proyek, nilai dokumen, file final.
+     * ToP (AI), dokumen jaminan, dan Staf BD tetap dilengkapi Staf Finance (alur Finance 1.0 tidak berubah).
+     * ASUMSI: nilai dokumen SPK/PKS sudah termasuk PPN (= nilai kontrak); dipecah menjadi satu baris item DPP yang dapat dirinci Finance.
+     */
+    function prefillFromSpk(x) {
+      if (!document.querySelector(`[name="docType"][value="${x.docType}"]`)) {
+        // PKS belum ada di pilihan Finance 1.0 → ditambahkan hanya untuk SO dari CRM.
+        $('doctype').insertAdjacentHTML('afterbegin', `<label class="cursor-pointer"><input type="radio" name="docType" value="${esc(x.docType)}" class="peer sr-only"><span class="block rounded-md px-4 py-1.5 text-sm font-medium text-slate-600 peer-checked:bg-white peer-checked:text-brand-navy peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-blue">${esc(x.docType)}</span></label>`);
+      }
+      document.querySelector(`[name="docType"][value="${x.docType}"]`).checked = true;
+      document.querySelectorAll('[name="docType"]').forEach((r) => { if (r.value !== x.docType) r.disabled = true; });
+      $('f-docno').value = x.docNo; $('f-docno').readOnly = true;
+      $('f-approved').value = x.final.signedDate;
+      $('f-received').value = Cal.dateOf(x.final.at);
+      document.querySelector('label[for="f-approved"]').innerHTML = 'Tgl ditandatangani kedua pihak <span class="req">*</span>';
+      document.querySelector('label[for="f-received"]').innerHTML = 'Tgl diterima dari CRM (serah terima) <span class="req">*</span>';
+      const c = DB.client(x.clientCode);
+      if (c && ![...$('f-client').options].some((o) => o.value === c.code)) $('f-client').insertAdjacentHTML('beforeend', `<option value="${c.code}">${esc(c.name)}</option>`);
+      $('f-client').value = x.clientCode; $('f-pic').value = c ? c.pic : '';
+      $('f-project').value = x.project;
+      const dpp = Math.round(x.value / (1 + S.ppnRate / 100));
+      state.items = [{ desc: `Pekerjaan ${x.project} sesuai ${x.docType} ${x.docNo}`, qty: 1, unit: 'lot', price: dpp, disc: 0, discType: 'Rp' }];
+      dzDoc.set([{ name: x.final.file, size: 2.1 * 1048576 }]);
+      $('cancel').href = `spk-inbox.html?id=${encodeURIComponent(x.id)}`;
+      const notes = CRM.Finance.billingNotes(x);
+      $('spk-banner').innerHTML = `<div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+        <p class="flex items-start gap-2">${icon('inbox', 'w-4 h-4 mt-0.5')}<span>Dari <b>Kotak Masuk SPK/PKS</b>: ${esc(x.docType)} <span class="font-mono">${esc(x.docNo)}</span> (disahkan di CRM ${UI.formatDate(x.final.signedDate)}). Client, nomor, jenis, proyek, nilai, dan file final terisi otomatis. Lengkapi lokasi, Staf BD, rincian item bila perlu, dokumen jaminan, dan ToP.</span></p>
+        <p class="mt-2 flex flex-wrap items-center gap-2 text-xs" id="spk-value"></p>
+        ${notes.length ? `<div class="mt-2 rounded-lg bg-white/70 px-3 py-2 text-xs"><p class="font-semibold">Catatan Ketentuan Penagihan:</p>${notes.map((n) => `<p class="mt-0.5">${esc(n.note)} <span class="text-emerald-700">— ${esc(n.name)}</span></p>`).join('')}</div>` : ''}</div>`;
+    }
+    function spkValueCheck() {
+      if (!spkOk || !$('spk-value')) return;
+      const t = totals(); const diff = t.total - spkSrc.value;
+      $('spk-value').innerHTML = `Nilai dokumen SPK/PKS <b class="num">${rp(spkSrc.value)}</b> · Nilai kontrak SO <b class="num">${rp(t.total)}</b> ${Math.abs(diff) <= 1 ? '<span class="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">sesuai ✓</span>' : `<span class="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">selisih ${rp(diff)} ⚠</span>`}`;
+    }
 
     /* ---------- Inisialisasi ---------- */
     if (editing) {
@@ -405,6 +457,7 @@
     } else {
       $('f-approved').value = Cal.addDays(MOCK.today, -3); $('f-received').value = MOCK.today; $('f-sodate').value = MOCK.today;
       state.items = [{ desc: 'Panel surya monocrystalline 550 Wp', qty: 0, unit: 'pcs', price: 0, disc: 0, discType: 'Rp' }];
+      if (spkOk) prefillFromSpk(spkSrc);
     }
     renderItems(); renderTotals(); renderTop(); lateCheck(); goStep(1);
     }

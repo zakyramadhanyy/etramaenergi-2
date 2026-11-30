@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SLA CRM · ETrama</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.5 & §3.6.1 c: SLA tender, review & pengesahan (default SOP 04.001 & 04.002), dapat diubah per langkah.
+       Pengingat otomatis H-1 & saat terlewat. Hari libur memakai daftar Finance 1.0 (SLA & Reminder). -->
+  <main id="page-content" class="space-y-6">
+    <div id="tabs"></div>
+    <div id="ro"></div>
+    <div class="grid gap-5 lg:grid-cols-3">
+      <div class="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900 lg:col-span-2"><span class="mt-0.5 text-brand-blue" data-icon="clock"></span><p class="flex-1">Seluruh SLA dihitung dalam <b>hari kerja</b> (Senin–Jumat, di luar hari libur). Bila klien menetapkan batas yang lebih cepat, <b>batas klien yang dipakai</b> dan Lead dapat menyesuaikan batas pada tender terkait (SOP 04.001 Ketentuan Umum No. 4). Pengingat otomatis dikirim <b>H-1 sebelum batas</b> dan <b>saat batas terlewat</b>.</p></div>
+      <a id="hol-link" class="card flex items-center gap-4 p-5 hover:border-brand-blue"><span class="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-600" data-icon="calendar"></span><span class="min-w-0 flex-1"><span class="block text-sm font-semibold text-slate-900">Hari libur (bersama Finance 1.0)</span><span class="block text-xs text-slate-500" id="hol-count"></span></span></a>
+    </div>
+    <section class="card" aria-labelledby="sla-title">
+      <div class="card-head flex-wrap"><div><h2 id="sla-title" class="card-title">Nilai SLA per langkah</h2><p class="card-sub">Default mengikuti SOP 04.001-00 dan SOP 04.002-00 · berlaku untuk langkah yang dimulai setelah disimpan</p></div>
+        <div class="flex gap-2" id="sla-actions"></div></div>
+      <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Langkah (SOP)</th><th>Pelaku</th><th class="!text-right">SLA</th><th>Dihitung</th></tr></thead><tbody id="sla"></tbody></table></div>
+    </section>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const asCrm = new URLSearchParams(location.search).get('portal') === 'crm';
+    const ctx = Layout.init(asCrm
+      ? { portal: 'crm', active: 'crm-config', title: 'Pengaturan CRM', breadcrumb: ['CRM', 'Pengaturan', 'SLA CRM'], perm: 'crmConfig' }
+      : { portal: 'super-admin', active: 'crm-sla', title: 'SLA CRM', breadcrumb: ['Super Admin', 'Pengaturan CRM', 'SLA CRM'] });
+    if (ctx.allowed !== false) main();
+    function main() {
+      const { esc, icon } = UI;
+      const canEdit = ctx.perms.crmConfig === 'kelola';
+      document.getElementById('tabs').innerHTML = CRM.V.configTabs('sla', ctx.portal);
+      document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon, 'w-5 h-5'); });
+      if (!canEdit) document.getElementById('ro').innerHTML = CRM.V.readOnlyNote();
+      const hol = DB.settings().holidays.filter((h) => h.date >= MOCK.today);
+      document.getElementById('hol-count').textContent = `${hol.length} tanggal mendatang · dikelola di SLA & Reminder`;
+      const link = document.getElementById('hol-link');
+      if (ctx.portal === 'super-admin') link.href = Layout.url('super-admin/sla-reminder.html'); else { link.removeAttribute('href'); link.classList.remove('hover:border-brand-blue'); }
+      document.getElementById('sla-actions').innerHTML = canEdit ? '<button type="button" class="btn btn-secondary btn-sm" id="def">Kembalikan default SOP</button><button type="button" class="btn btn-primary btn-sm" id="save" disabled>Simpan SLA</button>' : '';
+
+      const saved = () => DB.settings().crmSla || MOCK.settings.crmSla;
+      let sla = JSON.parse(JSON.stringify(saved()));
+      const label = (x) => (x.unit === 'jam' ? `${x.days} jam sebelum` : x.dir === '-' ? `H-${x.days}` : `H+${x.days}`);
+      function render() {
+        const sv = saved();
+        const groups = [...new Set(sla.map((x) => x.group))];
+        document.getElementById('sla').innerHTML = groups.map((g) => `<tr><td colspan="4" class="!bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">${esc(g)}</td></tr>${sla.map((x, i) => (x.group !== g ? '' : `<tr>
+          <td class="!whitespace-normal font-medium text-slate-900">${esc(x.step)}</td><td>${esc(x.actor)}</td>
+          <td class="r">${canEdit ? `<label class="sr-only" for="s-${i}">SLA ${esc(x.step)}</label><span class="inline-flex items-center gap-1"><span class="text-slate-500">${x.unit === 'jam' ? '' : x.dir === '-' ? 'H-' : 'H+'}</span><input id="s-${i}" data-i="${i}" type="number" min="0" max="${x.unit === 'jam' ? 72 : 30}" value="${x.days}" class="input input-sm w-20 text-right num ${sv[i] && sv[i].days !== x.days ? 'warn' : ''}"><span class="text-slate-500">${x.unit === 'jam' ? 'jam' : 'hk'}</span></span>` : `<span class="font-semibold num">${label(x)}</span>`}</td>
+          <td class="text-slate-500">${esc(x.basis)}</td></tr>`)).join('')}`).join('');
+        document.querySelectorAll('#sla input').forEach((el) => el.addEventListener('input', () => { sla[el.dataset.i].days = Math.max(0, Number(el.value) || 0); el.classList.toggle('warn', saved()[el.dataset.i].days !== sla[el.dataset.i].days); syncBtn(); }));
+        syncBtn();
+      }
+      const syncBtn = () => { const b = document.getElementById('save'); if (b) b.disabled = JSON.stringify(sla) === JSON.stringify(saved()); };
+      if (canEdit) {
+        document.getElementById('def').addEventListener('click', () => { sla = JSON.parse(JSON.stringify(MOCK.settings.crmSla)); render(); });
+        document.getElementById('save').addEventListener('click', async () => {
+          const sv = saved();
+          const changes = sla.filter((x, i) => x.days !== sv[i].days).map((x, i2) => { const o = sv.find((y) => y.key === x.key); return { field: `${x.step} (${x.actor})`, before: label(o), after: label(x) }; });
+          const r = await UI.confirm({ title: 'Simpan SLA CRM?', message: `${changes.length} nilai berubah. Berlaku untuk langkah yang dimulai setelah disimpan.`, confirmText: 'Simpan', note: { required: false, label: 'Alasan', placeholder: 'Opsional' } });
+          if (!r.confirmed) return;
+          const s = DB.settings(); s.crmSla = JSON.parse(JSON.stringify(sla)); DB.saveSettings(s);
+          DB.log({ action: 'Mengubah SLA CRM', docNo: 'SLA CRM', module: 'Pengaturan CRM', reason: r.note, changes });
+          UI.toast('SLA CRM disimpan.'); render();
+        });
+      }
+      render();
+    }
+  </script>
+</body>
+</html>

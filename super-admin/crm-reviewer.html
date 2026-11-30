@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reviewer & Poin Review · ETrama</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.3 c–d & §3.6.1 b: master data reviewer + poin review default per reviewer (SOP 04.002 A.3).
+       Super Admin: kelola. Lead CRM: lihat (?portal=crm). -->
+  <main id="page-content" class="space-y-6">
+    <div id="tabs"></div>
+    <div id="ro"></div>
+    <div id="table"></div>
+    <section class="card" aria-labelledby="pts-title">
+      <div class="card-head flex-wrap"><div><h2 id="pts-title" class="card-title">Poin review default per reviewer</h2><p class="card-sub">Menjadi daftar poin saat Admin Tender menginput hasil review. Perubahan hanya berlaku untuk dokumen yang dikirim ke reviewer setelahnya.</p></div></div>
+      <div class="card-body grid gap-4 lg:grid-cols-2" id="points"></div>
+    </section>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const asCrm = new URLSearchParams(location.search).get('portal') === 'crm';
+    const ctx = Layout.init(asCrm
+      ? { portal: 'crm', active: 'crm-config', title: 'Pengaturan CRM', breadcrumb: ['CRM', 'Pengaturan', 'Reviewer & Poin Review'], perm: 'crmConfig' }
+      : { portal: 'super-admin', active: 'crm-reviewer', title: 'Reviewer & Poin Review', breadcrumb: ['Super Admin', 'Pengaturan CRM', 'Reviewer & Poin Review'] });
+    if (ctx.allowed !== false) main();
+    function main() {
+      const { esc, icon } = UI;
+      const canEdit = ctx.perms.crmConfig === 'kelola';
+      document.getElementById('tabs').innerHTML = CRM.V.configTabs('reviewer', ctx.portal);
+      if (!canEdit) document.getElementById('ro').innerHTML = CRM.V.readOnlyNote();
+      // Nama yang sudah dipakai di Lembar Review tidak bisa dihapus (hanya dinonaktifkan).
+      const usage = (id) => DB.all('spks').filter((s) => s.rounds.some((r) => r.reviewers.some((x) => x.reviewerId === id))).length;
+      const rows = () => DB.all('crmReviewers').map((r) => Object.assign({}, r, { used: usage(r.id) }));
+      const table = new UI.DataTable(document.getElementById('table'), {
+        data: rows(), pageSize: 10, searchPlaceholder: 'Cari nama atau jabatan…', searchKeys: ['name', 'title', 'id'],
+        filters: [{ key: 'title', label: 'Jabatan', options: [...new Set(DB.all('crmReviewers').map((r) => r.title))] }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
+        actions: canEdit ? `<button type="button" class="btn btn-primary" id="add">${icon('plus')}Tambah reviewer</button>` : '',
+        empty: { icon: 'users', title: 'Belum ada reviewer' },
+        columns: [
+          { key: 'id', label: 'Kode', sortable: true, render: (r) => `<span class="font-mono text-xs text-slate-500">${esc(r.id)}</span>` },
+          { key: 'name', label: 'Nama', sortable: true, render: (r) => `<p class="font-medium text-slate-900">${esc(r.name)}</p>` },
+          { key: 'title', label: 'Jabatan', sortable: true, render: (r) => `${esc(r.title)}${r.other ? ' <span class="text-xs text-slate-500">(departemen lain)</span>' : ''}` },
+          { key: 'used', label: 'Dipakai di Lembar Review', align: 'right', sortable: true, render: (r) => `<span class="num">${r.used}</span> dokumen` },
+          { key: 'status', label: 'Status', render: (r) => UI.badge(r.status) },
+          { key: 'aksi', label: 'Aksi', align: 'right', render: (r) => (canEdit ? `<div class="flex justify-end gap-1"><button type="button" class="btn btn-secondary btn-sm" data-edit="${r.id}">${icon('pencil', 'w-3.5 h-3.5')}Edit</button>${UI.menuButton([
+            { label: r.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan', icon: 'lock', attrs: `data-toggle="${r.id}"` },
+            r.used ? { label: 'Hapus', icon: 'x', disabled: true, reason: 'Nama yang sudah dipakai di Lembar Review tidak bisa dihapus. Nonaktifkan saja.' } : { label: 'Hapus', icon: 'x', danger: true, attrs: `data-del="${r.id}"` },
+          ], `Aksi ${r.name}`)}</div>` : '<span class="text-xs text-slate-400">Lihat</span>') },
+        ],
+        onRender(root) {
+          root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => form(b.dataset.edit)));
+          root.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.toggle)));
+          root.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => del(b.dataset.del)));
+        },
+      });
+      const refresh = () => { table.setData(rows()); renderPoints(); };
+      const addBtn = document.getElementById('add'); if (addBtn) addBtn.addEventListener('click', () => form(null));
+
+      function form(id) {
+        const r = id ? DB.find('crmReviewers', (x) => x.id === id) : null;
+        const std = CRM.REVIEWER_TITLES.filter((t) => t !== 'Lead departemen lain');
+        const isOther = r && !std.includes(r.title);
+        UI.formModal({
+          title: r ? `Edit reviewer ${r.id}` : 'Tambah reviewer', description: 'Reviewer dipilih Lead saat mencatat pengiriman SPK/PKS ke reviewer. Reviewer tidak memakai sistem.',
+          body: `<div data-field><label class="label" for="r-name">Nama <span class="req">*</span></label><input id="r-name" class="input" required value="${esc(r ? r.name : '')}"></div>
+            <div data-field><label class="label" for="r-title">Jabatan <span class="req">*</span></label><select id="r-title" class="input" required>${CRM.forms.opt(CRM.REVIEWER_TITLES, r ? (isOther ? 'Lead departemen lain' : r.title) : '', 'Pilih jabatan…')}</select></div>
+            <div data-field id="r-other-w" class="${isOther ? '' : 'hidden'}"><label class="label" for="r-other">Nama jabatan departemen lain <span class="req">*</span></label><input id="r-other" class="input" value="${esc(isOther ? r.title : '')}" placeholder="mis. Lead Legal"></div>
+            <fieldset><legend class="label">Status</legend><div class="mt-1.5 flex gap-4">${['Aktif', 'Nonaktif'].map((v) => `<label class="flex items-center gap-2 text-sm"><input type="radio" name="st" value="${v}" class="h-4 w-4 text-brand-blue" ${(r ? r.status : 'Aktif') === v ? 'checked' : ''}>${v}</label>`).join('')}</div><p class="hint">Nama nonaktif tidak muncul di dokumen baru.</p></fieldset>`,
+          onOpen(w) { const sel = w.querySelector('#r-title'); const sync = () => { const o = sel.value === 'Lead departemen lain'; w.querySelector('#r-other-w').classList.toggle('hidden', !o); w.querySelector('#r-other').required = o; }; sel.addEventListener('change', sync); sync(); },
+          onSubmit(f) {
+            if (!UI.validateRequired(f)) return false;
+            const sel = f.querySelector('#r-title').value;
+            const data = { name: f.querySelector('#r-name').value.trim(), title: sel === 'Lead departemen lain' ? f.querySelector('#r-other').value.trim() : sel, other: sel === 'Lead departemen lain', status: f.querySelector('[name="st"]:checked').value };
+            if (DB.find('crmReviewers', (x) => x.name.toLowerCase() === data.name.toLowerCase() && x.title === data.title && x.id !== id)) { UI.fieldError(f.querySelector('#r-name'), 'Reviewer dengan nama & jabatan ini sudah ada'); return false; }
+            if (r) {
+              const changes = ['name', 'title', 'status'].filter((k) => r[k] !== data[k]).map((k) => ({ field: { name: 'Nama', title: 'Jabatan', status: 'Status' }[k], before: r[k], after: data[k] }));
+              DB.update('crmReviewers', (x) => x.id === id, (x) => Object.assign(x, data));
+              DB.log({ action: 'Mengubah master reviewer', docNo: id, module: 'Pengaturan CRM', changes });
+              UI.toast('Reviewer diperbarui. Lembar Review lama tetap memakai nama saat dikirim.');
+            } else {
+              const nid = 'RV-' + String(Math.max(0, ...DB.all('crmReviewers').map((x) => parseInt(x.id.slice(3), 10))) + 1).padStart(2, '0');
+              DB.insert('crmReviewers', Object.assign({ id: nid }, data));
+              DB.log({ action: 'Menambah master reviewer', docNo: nid, module: 'Pengaturan CRM', changes: [{ field: 'Reviewer', before: '—', after: `${data.name} · ${data.title}` }] });
+              UI.toast(`Reviewer ${data.name} ditambahkan.`);
+            }
+            refresh(); return true;
+          },
+        });
+      }
+      async function toggle(id) {
+        const r = DB.find('crmReviewers', (x) => x.id === id); const to = r.status === 'Aktif' ? 'Nonaktif' : 'Aktif';
+        const res = await UI.confirm({ title: `${to === 'Aktif' ? 'Aktifkan' : 'Nonaktifkan'} ${r.name}?`, message: to === 'Nonaktif' ? 'Tidak muncul di pilihan reviewer dokumen baru. Lembar Review yang sudah ada tidak berubah.' : 'Muncul kembali di pilihan reviewer.', confirmText: to === 'Aktif' ? 'Aktifkan' : 'Nonaktifkan', tone: to === 'Nonaktif' ? 'warning' : 'primary' });
+        if (!res.confirmed) return;
+        DB.update('crmReviewers', (x) => x.id === id, (x) => { x.status = to; });
+        DB.log({ action: to === 'Aktif' ? 'Mengaktifkan reviewer' : 'Menonaktifkan reviewer', docNo: id, module: 'Pengaturan CRM', changes: [{ field: 'Status', before: r.status, after: to }] });
+        UI.toast(`${r.name} ${to === 'Aktif' ? 'diaktifkan' : 'dinonaktifkan'}.`); refresh();
+      }
+      async function del(id) {
+        const r = DB.find('crmReviewers', (x) => x.id === id);
+        if (usage(id)) { UI.toast('Reviewer sudah dipakai di Lembar Review dan tidak bisa dihapus.', { type: 'error' }); return; }
+        const res = await UI.confirm({ title: `Hapus ${r.name}?`, message: 'Reviewer belum pernah dipakai di Lembar Review sehingga dapat dihapus permanen.', confirmText: 'Hapus', tone: 'danger' });
+        if (!res.confirmed) return;
+        DB.remove('crmReviewers', (x) => x.id === id);
+        DB.log({ action: 'Menghapus master reviewer', docNo: id, module: 'Pengaturan CRM', changes: [{ field: 'Reviewer', before: `${r.name} · ${r.title}`, after: '—' }] });
+        UI.toast('Reviewer dihapus.'); refresh();
+      }
+
+      function renderPoints() {
+        const cfg = DB.all('crmReviewPoints');
+        document.getElementById('points').innerHTML = cfg.map((c, i) => `<div class="rounded-xl border border-slate-200 p-4">
+          <div class="flex items-start justify-between gap-3"><div><p class="font-semibold text-slate-900">${esc(c.title)}</p><p class="text-xs text-slate-500">${c.replaces ? `Untuk proyek After Sales & Residential: menggantikan ${c.replaces.join(' & ')}` : c.optional ? 'Opsional, bila ada ketentuan yang menyangkut ruang lingkup departemennya' : c.finance ? 'Termasuk kolom Catatan Ketentuan Penagihan untuk Finance' : 'Reviewer default'}</p></div>${canEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-pedit="${i}">${icon('pencil', 'w-3.5 h-3.5')}Ubah</button>` : ''}</div>
+          <ol class="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">${c.points.map((p) => `<li>${esc(p)}</li>`).join('')}</ol></div>`).join('');
+        document.querySelectorAll('[data-pedit]').forEach((b) => b.addEventListener('click', () => editPoints(Number(b.dataset.pedit))));
+      }
+      function editPoints(i) {
+        const c = DB.all('crmReviewPoints')[i];
+        UI.formModal({
+          title: `Poin review default — ${c.title}`, description: 'Satu poin per baris. Perubahan hanya berlaku untuk dokumen baru.',
+          body: `<div data-field><label class="label" for="pts">Poin review <span class="req">*</span></label><textarea id="pts" rows="7" class="input" required>${esc(c.points.join('\n'))}</textarea></div><div data-field><label class="label" for="pts-why">Alasan perubahan</label><input id="pts-why" class="input" placeholder="Opsional"></div>`,
+          onSubmit(f) {
+            const pts = f.querySelector('#pts').value.split('\n').map((x) => x.trim()).filter(Boolean);
+            if (!pts.length) { UI.fieldError(f.querySelector('#pts'), 'Isi minimal satu poin'); return false; }
+            const before = c.points.join('; ');
+            const all = DB.all('crmReviewPoints'); all[i].points = pts; DB.save('crmReviewPoints', all);
+            DB.log({ action: 'Mengubah poin review default', docNo: c.title, module: 'Pengaturan CRM', reason: f.querySelector('#pts-why').value.trim(), changes: [{ field: 'Poin review', before, after: pts.join('; ') }] });
+            UI.toast('Poin review default disimpan. Berlaku untuk dokumen yang dikirim ke reviewer setelah ini.'); renderPoints(); return true;
+          },
+        });
+      }
+      renderPoints();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Detail SPK/PKS · ETrama CRM</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!--
+    PRD CRM §3.6.2 e (SOP 04.002 A.2–A.11). Reviewer, Direksi, dan klien tidak memakai sistem:
+    hasil review, persetujuan, dan tanda tangan dicatat Staf / Lead. Tidak ada approval digital di CRM 1.0.
+  -->
+  <main id="page-content" class="space-y-5"><div id="root"></div></main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script>const ID = new URLSearchParams(location.search).get('id');</script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'crm', active: 'spk-detail', title: 'Detail SPK/PKS', breadcrumb: ['CRM', 'SPK / PKS', ID || '—'], perm: 'crmSpk' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon, formatDate: fd, formatDateTime: fdt, formatRupiah: rp } = UI;
+      const { V, forms } = CRM;
+      const $ = (sel) => document.querySelector(sel);
+      const params = new URLSearchParams(location.search);
+      const user = ctx.user;
+      const today = MOCK.today;
+      let tab = params.get('tab') || '';
+      let viewRound = null;
+
+      const s0 = CRM.spk(ID);
+      if (!s0) { $('#root').innerHTML = `<div class="card">${UI.emptyState({ icon: 'search', title: 'SPK/PKS tidak ditemukan', action: { label: 'Kembali ke daftar', href: 'spk-list.html' } })}</div>`; return; }
+      if (!CRM.canView(s0, user)) { $('#root').innerHTML = `<div class="card">${UI.emptyState({ icon: 'lock', title: 'Dokumen milik departemen lain', description: 'Staf hanya dapat melihat dokumen departemennya sendiri.', action: { label: 'Kembali ke daftar', href: 'spk-list.html' } })}</div>`; return; }
+      if (s0.status === 'Draft register') { location.replace(`spk-form.html?id=${encodeURIComponent(ID)}`); return; }
+      if (params.get('saved')) UI.toast('SPK/PKS diregister. Status Review Awal; Lead diberi notifikasi.');
+
+      const sect = (title, sub, actions, body) => `<section class="card"><div class="card-head flex-wrap"><div class="min-w-0"><h3 class="card-title">${title}</h3>${sub ? `<p class="card-sub">${sub}</p>` : ''}</div><div class="flex flex-wrap items-center gap-2">${actions || ''}</div></div><div class="card-body">${body}</div></section>`;
+      const done = (title, by, at, body) => `<div class="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3"><div class="flex flex-wrap items-center justify-between gap-2"><p class="text-sm font-semibold text-slate-900">${title}</p>${by ? V.who(by, at) : ''}</div>${body ? `<div class="mt-2 text-sm text-slate-700">${body}</div>` : ''}</div>`;
+      const waiting = (text) => `<p class="flex items-center gap-2 text-sm text-slate-500">${icon('clock', 'w-4 h-4 text-slate-400')}${text}</p>`;
+      const btn = (label, act, reason, cls) => V.action(label, `data-act="${act}"`, reason, cls);
+      const radio = (name, values, cur) => `<div class="mt-1.5 inline-flex flex-wrap rounded-lg border border-slate-300 bg-slate-50 p-0.5">${values.map((v) => `<label class="cursor-pointer"><input type="radio" name="${name}" value="${esc(v)}" class="peer sr-only" ${v === cur ? 'checked' : ''}><span class="block rounded-md px-4 py-1.5 text-sm font-medium text-slate-600 peer-checked:bg-white peer-checked:text-brand-navy peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-blue">${esc(v)}</span></label>`).join('')}</div>`;
+      const radioVal = (form, name) => (form.querySelector(`[name="${name}"]:checked`) || {}).value || '';
+      const dz = (w, id, label, req, accept) => UI.dropzone(w.querySelector(`#${id}`), { id: `${id}-in`, label, required: req, accept: accept || ['pdf'] });
+      const need = (z, msg) => { if (!z.files().length) { z.error(msg || 'File wajib di-upload.'); return false; } return true; };
+      const fname = (z) => (z.files()[0] || {}).name || '';
+      const ck = (ok, text) => `<li class="flex items-center gap-2 text-sm ${ok ? 'text-emerald-700' : 'text-slate-500'}">${icon(ok ? 'checkCircle' : 'circle', 'w-4 h-4')}${text}</li>`;
+
+      function render() {
+        const s = CRM.spk(ID);
+        const tasks = CRM.spkTasks(s);
+        const rStaf = CRM.can('staf', s, user);
+        const rLead = CRM.can('lead', s, user);
+        if (!tab) tab = s.status === 'Disahkan' || s.status === 'SO Dibuat' ? 'serah' : 'proses';
+        const ver = CRM.version(s);
+        const TABS = [['proses', 'Proses review', 'clipboard'], ['lembar', 'Lembar Review', 'table'], ['versi', `Versi dokumen (${s.files.length + (s.final ? 1 : 0)})`, 'archive'], ['serah', 'Serah terima', 'handshake'], ['riwayat', 'Riwayat', 'history']];
+        const banner = s.status === 'Dibatalkan'
+          ? `<div class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm text-slate-700">${icon('xCircle', 'w-4 h-4 mt-0.5')}<p><b>Dibatalkan.</b> ${esc((CRM.round(s).decision || {}).reason || '')} Dokumen hanya dapat dilihat.</p></div>`
+          : ['Disahkan', 'SO Dibuat'].includes(s.status) ? `<div class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">${icon('archive', 'w-4 h-4 mt-0.5')}<p><b>Disahkan & diarsipkan</b> ${fd(s.final.signedDate)} beserta Lembar Review dan seluruh versi. Dokumen tidak dapat diubah atau dihapus.${s.soNo ? ` Sales Order: ${View.soLink(s.soNo)}.` : ' Tersedia di Kotak Masuk SPK/PKS Finance.'}</p></div>` : '';
+
+        $('#root').innerHTML = `
+          <section class="card p-6">
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2"><span class="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand-navy">${esc(s.docType)}</span><span class="font-mono text-xs text-slate-500">${esc(s.id)}</span>${UI.badge(s.status)}${V.deptChip(s.dept)}${s.afterSales ? '<span class="rounded-full bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-700">After Sales & Residential</span>' : ''}</div>
+                <h2 class="mt-2 font-mono text-xl font-bold text-slate-900">${esc(s.docNo)}</h2>
+                <p class="mt-1 text-sm text-slate-600">${esc(CRM.clientName(s.clientCode))} · ${esc(s.project)} · ${esc(s.category)}</p>
+                <p class="mt-1 text-xs text-slate-500">Diterima dari klien ${fd(s.receivedDate)}${s.tenderId ? ` · tender ${V.tenderLink(s.tenderId)}` : ' · tanpa tender'} · versi ${ver.v}</p>
+              </div>
+              <div class="flex flex-col items-end gap-3"><div class="text-right"><p class="text-xs text-slate-500">Nilai dokumen</p><p class="mt-0.5 text-xl font-extrabold text-slate-900 num">${rp(s.value)}</p></div>
+                <div class="flex flex-wrap justify-end gap-2">${s.status === 'Review Awal' && !s.initialReview ? btn(`${icon('pencil', 'w-4 h-4')}Ubah data`, 'edit', rStaf, 'btn btn-secondary btn-sm') : ''}<a class="btn btn-secondary btn-sm" href="lembar-review.html?id=${encodeURIComponent(ID)}" target="_blank" rel="noopener">${icon('printer', 'w-4 h-4')}Lembar Review (PDF)</a></div></div>
+            </div>
+            <div class="mt-5 overflow-x-auto border-t border-slate-100 pt-5">${V.phases(CRM.spkPhase(s))}</div>
+          </section>
+          ${banner}
+          ${tasks.length ? `<section class="card border-l-4 !border-l-brand-blue px-6 py-4" aria-label="Langkah berikutnya"><p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Langkah berikutnya</p><ul class="mt-2 space-y-2.5">${tasks.map((k) => `<li class="flex flex-wrap items-center justify-between gap-2"><div>${V.taskRow(k)}</div>${k.tab && k.tab !== tab ? `<button type="button" class="btn btn-ghost btn-sm !text-brand-blue" data-goto="${k.tab}">Buka ${icon('arrowRight', 'w-3.5 h-3.5')}</button>` : ''}</li>`).join('')}</ul></section>` : ''}
+          <nav class="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist" aria-label="Bagian SPK/PKS">${TABS.map(([k, l, ic]) => `<button type="button" role="tab" id="tab-${k}" aria-controls="panel" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}" data-tab="${k}" class="-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${k === tab ? 'border-brand-blue text-brand-navy' : 'border-transparent text-slate-500 hover:text-slate-800'}">${icon(ic, 'w-4 h-4')}${l}</button>`).join('')}</nav>
+          <div id="panel" role="tabpanel" aria-labelledby="tab-${tab}" class="space-y-5">${PANELS[tab](s, rStaf, rLead)}</div>`;
+        bind();
+      }
+
+      const PANELS = {};
+      /* ---------- Proses review ---------- */
+      PANELS.proses = (s, rStaf, rLead) => {
+        const out = [];
+        const ver = CRM.version(s);
+        const awalDl = CRM.deadline(CRM.awalKey(s), s.receivedDate);
+        // 1. Review awal
+        out.push(sect('1 · Review awal Lead', `Kesesuaian dengan proposal acuan · maks. H+${CRM.slaCfg(CRM.awalKey(s)).days} sejak diterima (${fd(awalDl)})`,
+          s.status === 'Review Awal' && !s.initialReview ? btn(`${icon('eye', 'w-4 h-4')}Catat review awal`, 'initial', rLead, 'btn btn-navy btn-sm') : '',
+          `<div class="mb-3 flex flex-wrap items-center gap-2 text-sm"><span class="text-slate-500">Dokumen:</span>${V.file(ver.name)}<span class="text-slate-500">Proposal acuan:</span>${s.proposalRef ? V.file(s.proposalRef) : '<span class="text-slate-400">—</span>'}</div>`
+          + (s.initialReview ? done(`${UI.badge(s.initialReview.result, { tone: s.initialReview.result === 'Sesuai' ? 'green' : 'yellow', icon: s.initialReview.result === 'Sesuai' ? 'check' : 'info' })} ${CRM.slaChip(CRM.slaState(awalDl, s.initialReview.at))}`, s.initialReview.by, s.initialReview.at, s.initialReview.note ? esc(s.initialReview.note) : '') : `<div class="flex flex-wrap items-center gap-2 text-sm text-slate-600">Batas ${fd(awalDl)} ${CRM.slaChip(CRM.slaState(awalDl))}</div>`)));
+
+        // 2. Reviewer (putaran aktif)
+        const r = CRM.round(s);
+        const canSend = (s.status === 'Review Awal' && s.initialReview) || (s.status === 'Review Reviewer' && (!r || !r.reviewers.length));
+        let revBody;
+        if (r && r.reviewers.length) {
+          const rows = r.reviewers.map((x) => {
+            const dl = CRM.deadline('s_reviewer', x.sentDate);
+            const mism = x.points.filter((p) => p.result === 'Tidak sesuai').length;
+            const act = !r.recapAt && s.status === 'Review Reviewer' ? btn(x.receivedDate ? 'Ubah hasil' : `${icon('pencil', 'w-3.5 h-3.5')}Input hasil`, `input:${x.reviewerId}`, rStaf, x.receivedDate ? 'btn btn-ghost btn-sm' : 'btn btn-secondary btn-sm') : '';
+            return `<tr class="${!x.receivedDate && CRM.slaState(dl).overdue ? 'row-late' : ''}"><td class="!whitespace-normal min-w-[200px]"><p class="font-medium text-slate-900">${esc(x.title)}</p><p class="text-xs text-slate-500">${esc(x.name)}</p></td>
+              <td class="num">${fd(x.sentDate)}</td><td class="num"><p>${fd(dl)}</p><div class="mt-1">${CRM.slaChip(CRM.slaState(dl, x.receivedDate))}</div></td>
+              <td>${x.receivedDate ? `<p class="num">${fd(x.receivedDate)}</p><p class="text-xs ${mism ? 'font-medium text-[#D02533]' : 'text-slate-500'}">${x.points.length} poin · ${mism ? `${mism} Tidak sesuai` : 'semua Sesuai'}</p>` : '<span class="text-sm text-slate-400">Menunggu hasil</span>'}</td>
+              <td class="r">${act}</td></tr>`;
+          }).join('');
+          const allIn = CRM.roundComplete(r);
+          revBody = `<div class="-mx-6 overflow-x-auto"><table class="tbl tbl-compact min-w-[760px]"><thead><tr><th>Reviewer</th><th>Dikirim</th><th>Batas review</th><th>Hasil diterima</th><th><span class="sr-only">Aksi</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">${r.recapAt ? `<p class="text-sm text-slate-700">Rekap Lembar Review ${fdt(r.recapAt)} · ${CRM.roundMismatch(r).length ? `<b class="text-[#D02533]">${CRM.roundMismatch(r).length} poin Tidak sesuai</b>` : '<b class="text-emerald-700">semua poin Sesuai</b>'}</p>` : `<p class="text-sm text-slate-600">${allIn ? 'Semua hasil reviewer sudah diinput.' : `${r.reviewers.filter((x) => x.receivedDate).length}/${r.reviewers.length} hasil reviewer diterima.`} Header Nama Klien & Nomor dokumen terisi otomatis.</p>`}
+              <div class="flex gap-2">${!r.recapAt && s.status === 'Review Reviewer' ? btn('+ Reviewer lain', 'add-reviewer', rLead, 'btn btn-ghost btn-sm') + btn(`${icon('table', 'w-4 h-4')}Rekap Lembar Review`, 'recap', rStaf || (!allIn ? 'Input hasil semua reviewer terlebih dahulu.' : '')) : ''}</div></div>`;
+        } else revBody = waiting(canSend ? 'Lead memilih reviewer dan mencatat tanggal pengiriman (email / WA di luar sistem).' : 'Dokumen dikirim ke reviewer setelah review awal.');
+        const prev = s.rounds.slice(0, -1).reverse().map((x) => `<details class="rounded-xl border border-slate-200 px-4 py-3"><summary class="cursor-pointer text-sm font-medium text-slate-700">Putaran ${x.no} · versi ${x.version} · ${x.recapAt ? `rekap ${fd(x.recapAt)}` : '—'} · ${CRM.roundMismatch(x).length} poin Tidak sesuai${x.clientConfirm ? ` · ${esc(x.clientConfirm.result)}` : ''}</summary><ul class="mt-2 space-y-1 text-sm text-slate-600">${x.reviewers.map((y) => `<li>${esc(y.title)} (${esc(y.name)}) · dikirim ${fd(y.sentDate)} · diterima ${y.receivedDate ? fd(y.receivedDate) : '—'}</li>`).join('')}</ul></details>`).join('');
+        out.push(sect(`2 · Review reviewer${r ? ` — putaran ${r.no} (versi ${r.version})` : ''}`, `Lead reviewer mereview di luar sistem & menandatangani Lembar Review di atas kertas · batas H+${CRM.slaCfg('s_reviewer').days} per reviewer`,
+          canSend ? btn(`${icon('send', 'w-4 h-4')}Kirim ke reviewer`, 'send', rLead, 'btn btn-navy btn-sm') : '', revBody + (prev ? `<div class="mt-4 space-y-2">${prev}</div>` : '')));
+
+        // 3. Konfirmasi & negosiasi ulang (bila ada poin Tidak sesuai)
+        const mism = r ? CRM.roundMismatch(r) : [];
+        if (r && r.recapAt && (mism.length || r.clientConfirm)) {
+          const kdl = CRM.deadline('s_konfirmasi', r.recapAt);
+          const parts = [];
+          parts.push(`<ul class="mb-3 space-y-1.5">${mism.map((p) => `<li class="rounded-lg bg-[#FFEBEC]/60 px-3 py-2 text-sm"><b>${esc(p.reviewer.title)}</b> · ${esc(p.point)}${p.pasal ? ` (${esc(p.pasal)})` : ''}<p class="text-slate-700">${esc(p.review)}</p>${p.respon ? `<p class="mt-1 text-xs text-slate-600"><b>Respon:</b> ${esc(p.respon)}</p>` : ''}</li>`).join('')}</ul>`);
+          parts.push(r.clientConfirm ? done(`Konfirmasi ke klien ${fd(r.clientConfirm.date)} via ${esc(r.clientConfirm.channel)}: ${UI.badge(r.clientConfirm.result, { tone: r.clientConfirm.result === 'Klien menolak' ? 'red' : 'green', icon: r.clientConfirm.result === 'Klien menolak' ? 'xCircle' : 'check' })} ${CRM.slaChip(CRM.slaState(kdl, r.clientConfirm.date))}`, r.clientConfirm.by, r.clientConfirm.at, r.clientConfirm.note ? esc(r.clientConfirm.note) : '') : `<div class="flex flex-wrap items-center gap-2 text-sm text-slate-600">Batas konfirmasi ${fd(kdl)} ${CRM.slaChip(CRM.slaState(kdl))}</div>`);
+          if (r.renego) parts.push(done(`Negosiasi ulang ${fd(r.renego.date)}: ${UI.badge(r.renego.result, { tone: r.renego.result === 'Klien setuju' ? 'green' : 'red', icon: r.renego.result === 'Klien setuju' ? 'check' : 'xCircle' })}`, r.renego.by, r.renego.at, `${r.renego.note ? `<p>${esc(r.renego.note)}</p>` : ''}<p class="mt-1 text-xs text-slate-500">Peserta: ${esc(r.renego.participants)}</p>${r.renego.file ? `<div class="mt-2">${V.file(r.renego.file)}</div>` : ''}`));
+          if (r.decision) parts.push(done(`Keputusan internal dengan Direksi: ${UI.badge(r.decision.choice, { tone: r.decision.choice === 'Batal' ? 'red' : 'blue', icon: r.decision.choice === 'Batal' ? 'xCircle' : 'arrowRight' })}`, r.decision.by, r.decision.at, esc(r.decision.reason)));
+          const acts = [];
+          if (s.status === 'Konfirmasi ke Klien' && !r.clientConfirm) acts.push(btn(`${icon('send', 'w-4 h-4')}Catat konfirmasi klien`, 'confirm', rLead, 'btn btn-navy btn-sm'));
+          if (s.status === 'Negosiasi' && !r.renego) acts.push(btn(`${icon('handshake', 'w-4 h-4')}Catat negosiasi ulang`, 'renego', rLead, 'btn btn-navy btn-sm'));
+          if (s.status === 'Negosiasi' && r.renego && r.renego.result === 'Klien tetap menolak' && !r.decision) acts.push(btn('Catat keputusan lanjut / batal', 'decide', rLead, 'btn btn-navy btn-sm'));
+          const revisable = (s.status === 'Konfirmasi ke Klien' && r.clientConfirm && r.clientConfirm.result === 'Klien menerima review') || (s.status === 'Negosiasi' && r.renego && r.renego.result === 'Klien setuju');
+          if (revisable) acts.push(btn(`${icon('upload', 'w-4 h-4')}Upload SPK/PKS revisi`, 'revision', rStaf));
+          out.push(sect('3 · Konfirmasi ketidaksesuaian & negosiasi ulang', `Lead · konfirmasi maks. H+${CRM.slaCfg('s_konfirmasi').days} sejak rekap · klien menerima/setuju → revisi di-upload sebagai versi baru dan review diulang`, acts.join(''), parts.join('<div class="h-3"></div>')));
+        }
+
+        // 4. Pengajuan & persetujuan Direksi
+        if (r && r.recapAt && s.status !== 'Dibatalkan') {
+          const okPts = !mism.length || (r.decision && r.decision.choice === 'Lanjut');
+          const parts = [];
+          if (!r.submittedAt) {
+            parts.push(`<ul class="space-y-1.5">${ck(!!r.recapAt, 'Rekap Lembar Review selesai')}${ck(okPts, mism.length ? 'Ketidaksesuaian diselesaikan (keputusan Lanjut atau revisi disetujui)' : 'Semua poin Sesuai')}${ck(!!r.scan, 'Scan Lembar Review bertanda tangan reviewer di-upload (wajib)')}</ul>`);
+          } else parts.push(done(`Diajukan ke Direksi ${fdt(r.submittedAt)}`, null, null, `Lembar Review bertanda tangan: ${V.file(r.scan.name)}`));
+          if (s.directorApproval) parts.push(done(`Persetujuan penandatanganan Direksi ${fd(s.directorApproval.date)}`, s.directorApproval.by, s.directorApproval.at, s.directorApproval.note ? esc(s.directorApproval.note) : ''));
+          const acts = [];
+          if (!r.submittedAt && ['Review Reviewer', 'Negosiasi'].includes(s.status)) {
+            if (!r.scan) acts.push(btn(`${icon('upload', 'w-4 h-4')}Upload scan TTD`, 'scan', rStaf, 'btn btn-secondary btn-sm'));
+            acts.push(btn(`${icon('send', 'w-4 h-4')}Ajukan ke Direksi`, 'submit-dir', rStaf || (!CRM.readyForDirector(s) ? 'Lengkapi syarat di samping terlebih dahulu.' : '')));
+          }
+          if (s.status === 'Menunggu Persetujuan Direksi') acts.push(btn(`${icon('badgeCheck', 'w-4 h-4')}Catat persetujuan Direksi`, 'director', rLead, 'btn btn-navy btn-sm'));
+          if (okPts) out.push(sect('4 · Persetujuan penandatanganan Direksi', 'Persetujuan diberikan Direksi di luar sistem; Lead mencatat tanggal dan catatannya', acts.join(''), parts.join('<div class="h-3"></div>')));
+        }
+        // 5. Dokumen final
+        if (['Menunggu Tanda Tangan', 'Disahkan', 'SO Dibuat'].includes(s.status)) {
+          out.push(sect('5 · Dokumen final bertanda tangan kedua pihak', 'Penandatanganan dilakukan di luar sistem (tanpa e-sign). Setelah di-upload status Disahkan dan dokumen dikunci.',
+            s.status === 'Menunggu Tanda Tangan' ? btn(`${icon('upload', 'w-4 h-4')}Upload dokumen final`, 'final', rStaf, 'btn btn-success btn-sm') : '',
+            s.final ? done(`Ditandatangani ${fd(s.final.signedDate)} · ${UI.badge('Disahkan')}`, s.final.by, s.final.at, V.file(s.final.file)) : waiting('Menunggu tanda tangan Direksi ETrama dan klien.')));
+        }
+        return out.join('');
+      };
+
+      /* ---------- Lembar Review (Lampiran 1 SOP) ---------- */
+      PANELS.lembar = (s, rStaf) => {
+        if (!s.rounds.length) return `<div class="card">${UI.emptyState({ icon: 'table', title: 'Lembar Review belum tersusun', description: 'Tersusun otomatis dari hasil reviewer yang diinput Admin Tender / Staf Marketing.' })}</div>`;
+        const r = viewRound ? s.rounds.find((x) => x.no === viewRound) : CRM.round(s);
+        const rows = CRM.roundPoints(r);
+        const billing = r.reviewers.filter((x) => x.billingNote);
+        const canScan = r === CRM.round(s) && r.recapAt && !r.submittedAt && ['Review Reviewer', 'Konfirmasi ke Klien', 'Negosiasi'].includes(s.status);
+        return `<section class="card"><div class="card-head flex-wrap"><div><h3 class="card-title">Lembar Review SPK/PKS</h3><p class="card-sub">Kolom mengikuti Lampiran 1 SOP 04.002 · dicetak lalu ditandatangani reviewer secara manual</p></div>
+          <div class="flex flex-wrap items-center gap-2">${s.rounds.length > 1 ? `<label class="sr-only" for="round-sel">Putaran</label><select id="round-sel" class="input input-sm !mt-0 w-44">${s.rounds.map((x) => `<option value="${x.no}" ${x.no === r.no ? 'selected' : ''}>Putaran ${x.no} · versi ${x.version}</option>`).join('')}</select>` : ''}<a class="btn btn-secondary btn-sm" href="lembar-review.html?id=${encodeURIComponent(ID)}&round=${r.no}" target="_blank" rel="noopener">${icon('download', 'w-4 h-4')}Unduh PDF</a>${canScan ? btn(`${icon('upload', 'w-4 h-4')}${r.scan ? 'Ganti' : 'Upload'} scan TTD`, 'scan', rStaf, 'btn btn-primary btn-sm') : ''}</div></div>
+          <div class="card-body">
+            <dl class="mb-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-3"><div><dt class="text-xs text-slate-500">Nama Klien</dt><dd class="font-semibold text-slate-900">${esc(CRM.clientName(s.clientCode))}</dd></div><div><dt class="text-xs text-slate-500">Nomor ${esc(s.docType)}</dt><dd class="font-mono font-semibold text-slate-900">${esc(s.docNo)}</dd></div><div><dt class="text-xs text-slate-500">Putaran / versi</dt><dd class="font-semibold text-slate-900">${r.no} / v${r.version}${r.recapAt ? ` · rekap ${fd(r.recapAt)}` : ' · belum direkap'}</dd></div></dl>
+            ${rows.length ? `<div class="-mx-6 overflow-x-auto"><table class="tbl tbl-compact min-w-[880px]"><thead><tr><th class="w-12">No</th><th>Pasal</th><th class="w-[38%]">Review</th><th>Respon</th><th>PIC Reviewer</th></tr></thead><tbody>${rows.map((p, i) => `<tr class="${p.result === 'Tidak sesuai' ? 'row-late' : ''}"><td class="num">${i + 1}</td><td>${esc(p.pasal || '—')}</td><td class="!whitespace-normal"><p class="font-medium text-slate-900">${esc(p.point)}</p>${p.review ? `<p class="text-sm text-slate-600">${esc(p.review)}</p>` : ''}<div class="mt-1">${UI.badge(p.result)}</div></td><td class="!whitespace-normal text-sm text-slate-700">${esc(p.respon || '—')}</td><td class="!whitespace-normal"><p class="text-sm font-medium text-slate-900">${esc(p.reviewer.name)}</p><p class="text-xs text-slate-500">${esc(p.reviewer.title)}</p></td></tr>`).join('')}</tbody></table></div>` : waiting('Belum ada hasil reviewer yang diinput.')}
+            ${billing.length ? `<div class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4"><p class="flex items-center gap-2 text-sm font-semibold text-emerald-900">${icon('receipt', 'w-4 h-4')}Catatan Ketentuan Penagihan (diteruskan ke Kotak Masuk SPK/PKS Finance)</p>${billing.map((x) => `<p class="mt-1.5 text-sm text-emerald-900">${esc(x.billingNote)} <span class="text-xs text-emerald-700">— ${esc(x.name)}</span></p>`).join('')}</div>` : ''}
+            <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">${r.scan ? `<span class="text-slate-600">Scan bertanda tangan:</span>${V.file(r.scan.name)}${V.who(r.scan.by, r.scan.at)}` : `<span class="inline-flex items-center gap-1.5 text-amber-800">${icon('alert', 'w-4 h-4')}Scan Lembar Review bertanda tangan belum di-upload (wajib sebelum diajukan ke Direksi).</span>`}</div>
+          </div></section>`;
+      };
+      /* ---------- Versi ---------- */
+      PANELS.versi = (s, rStaf) => {
+        const list = s.files.slice().reverse().map((f, i) => `<li class="flex flex-wrap items-center justify-between gap-3 py-3 ${i ? 'border-t border-slate-100' : ''}"><div><p class="text-sm font-semibold text-slate-900">Versi ${f.v} ${i === 0 && !s.final ? UI.badge('Terakhir', { tone: 'blue', icon: 'check' }) : ''}</p><p class="text-xs text-slate-500">${esc(f.note || '')}</p><div class="mt-1.5">${V.file(f.name)}</div></div>${V.who(f.by, f.at)}</li>`).join('');
+        return sect('Riwayat versi dokumen', 'Setiap revisi dari klien tersimpan sebagai versi baru; versi lama hanya dapat dilihat', '',
+          `${s.final ? `<div class="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3"><p class="text-sm font-semibold text-emerald-900">Final bertanda tangan · ${fd(s.final.signedDate)} ${UI.badge('Disahkan')}</p><div class="mt-1.5">${V.file(s.final.file)}</div></div>` : ''}<ul>${list}</ul>${s.proposalRef ? `<p class="mt-3 border-t border-slate-100 pt-3 text-sm text-slate-600">Proposal acuan: ${V.file(s.proposalRef)}</p>` : ''}`);
+      };
+      /* ---------- Serah terima ---------- */
+      PANELS.serah = (s) => {
+        if (!s.final) return `<div class="card">${UI.emptyState({ icon: 'handshake', title: 'Belum disahkan', description: 'Serah terima ke Finance dan Lead terkait dilakukan setelah dokumen final bertanda tangan kedua pihak di-upload.' })}</div>`;
+        const dl = CRM.deadline('s_serah', s.final.signedDate);
+        const opened = s.financeOpened.map((o) => `<li class="flex items-center justify-between gap-2 py-2"><span class="text-sm text-slate-800">${esc(CRM.userName(o.userId))} <span class="text-xs text-slate-500">· ${esc((MOCK.roles[DB.user(o.userId).role] || {}).short || '')}</span></span><span class="text-xs text-slate-500 num">${fdt(o.at)}</span></li>`).join('');
+        const rLeadH = CRM.can('lead', s, user, { ignoreLock: true });
+        return sect('Serah terima ke Finance', 'Otomatis saat Disahkan: notifikasi in-app ke Staf Finance & Lead F&A, dokumen di Kotak Masuk SPK/PKS', '',
+            `<div class="grid gap-4 md:grid-cols-2"><div class="rounded-xl border border-slate-200 p-4"><p class="text-sm font-semibold text-slate-900">Notifikasi terkirim</p><p class="mt-1 text-sm text-slate-600 num">${fdt(s.final.at)} · Staf Finance, Lead Finance & Accounting</p><p class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Sudah dibuka</p>${opened ? `<ul class="divide-y divide-slate-100">${opened}</ul>` : '<p class="mt-1 text-sm text-slate-400">Belum ada user Finance yang membuka.</p>'}</div>
+            <div class="rounded-xl border ${s.soNo ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200'} p-4"><p class="text-sm font-semibold text-slate-900">Sales Order</p>${s.soNo ? `<p class="mt-1 text-sm text-emerald-900">${View.soLink(s.soNo)} dibuat ${fdt(s.soAt)} oleh ${esc(CRM.userName(s.soBy))}. Status SPK/PKS: SO Dibuat.</p>` : '<p class="mt-1 text-sm text-slate-600">Menunggu Staf Finance membuat Sales Order dari Kotak Masuk (data terisi otomatis).</p>'}</div></div>`)
+          + sect('Serah terima ke Lead terkait', `Lead · manual via email / WA · maks. H+${CRM.slaCfg('s_serah').days} sejak ditandatangani (${fd(dl)})`, !s.handover ? btn(`${icon('handshake', 'w-4 h-4')}Catat serah terima`, 'handover', rLeadH, 'btn btn-navy btn-sm') : '',
+            s.handover ? done(`Diserahkan ${CRM.slaChip(CRM.slaState(dl, s.handover.leads.map((l) => l.date).sort().pop()))}`, s.handover.by, s.handover.at, `<ul class="space-y-0.5">${s.handover.leads.map((l) => `<li>${esc(l.title)} · <span class="num">${fd(l.date)}</span></li>`).join('')}</ul>`) : `<div class="flex flex-wrap items-center gap-2 text-sm text-slate-600">Batas ${fd(dl)} ${CRM.slaChip(CRM.slaState(dl))}</div>`);
+      };
+      PANELS.riwayat = (s) => sect('Riwayat proses', 'Setiap langkah tercatat dengan nama dan waktu (juga di Log History)', '', View.timeline(s.history.slice().reverse().map((h) => ({ at: h.at, title: h.action, by: CRM.userName(h.by), note: h.note, tone: View.toneOf(h.action) }))));
+
+      function bind() {
+        document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; history.replaceState(null, '', `?id=${encodeURIComponent(ID)}&tab=${tab}`); render(); }));
+        document.querySelectorAll('[role="tab"]').forEach((b, i, all) => b.addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return; e.preventDefault(); tab = all[(i + d + all.length) % all.length].dataset.tab; render(); document.getElementById(`tab-${tab}`).focus(); }));
+        document.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.goto; render(); }));
+        const rs = document.getElementById('round-sel'); if (rs) rs.addEventListener('change', () => { viewRound = Number(rs.value); render(); });
+        document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => { const [a, ...rest] = b.dataset.act.split(':'); if (ACT[a]) ACT[a](...rest); }));
+      }
+      const refresh = () => render();
+      const cur = () => CRM.spk(ID);
+      const respRows = (pts) => pts.map((p, i) => `<div><label class="label" for="rsp-${i}">Respon · ${esc(p.reviewer.title)} — ${esc(p.point)}</label><textarea id="rsp-${i}" rows="2" class="input" data-rsp="${p.reviewer.reviewerId}|${p.reviewer.points.indexOf(p.reviewer.points.find((x) => x.point === p.point && x.review === p.review))}" placeholder="Tanggapan klien atas poin ini">${esc(p.respon || '')}</textarea></div>`).join('');
+      const readResp = (form) => [...form.querySelectorAll('[data-rsp]')].map((el) => { const [reviewerId, idx] = el.dataset.rsp.split('|'); return { reviewerId, idx: Number(idx), respon: el.value.trim() }; });
+
+      const ACT = {
+        edit() {
+          const s = cur();
+          UI.formModal({ title: 'Ubah data register', body: `<div data-field><label class="label" for="e-proj">Nama proyek <span class="req">*</span></label><input id="e-proj" class="input" required value="${esc(s.project)}"></div><div data-field><label class="label" for="e-val">Nilai dokumen <span class="req">*</span></label><input id="e-val" inputmode="numeric" data-rp class="input num" required value="${rp(s.value)}"></div><div><label class="label" for="e-notes">Catatan</label><textarea id="e-notes" rows="2" class="input">${esc(s.notes || '')}</textarea></div>`,
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; const data = { project: form.querySelector('#e-proj').value.trim(), value: UI.rpDigits(form.querySelector('#e-val').value), notes: form.querySelector('#e-notes').value.trim() }; const ch = []; if (data.project !== s.project) ch.push({ field: 'Nama proyek', before: s.project, after: data.project }); if (data.value !== s.value) ch.push({ field: 'Nilai dokumen', before: rp(s.value), after: rp(data.value) }); CRM.S.updateInfo(ID, data, ch); UI.toast('Data register diperbarui.'); refresh(); return true; } });
+        },
+        initial() {
+          UI.formModal({ title: 'Review awal', tone: 'navy', description: 'Bandingkan file SPK/PKS dengan proposal acuan.',
+            body: `<fieldset><legend class="label">Hasil <span class="req">*</span></legend>${radio('ir', ['Sesuai', 'Ada catatan'], 'Sesuai')}</fieldset><div data-field><label class="label" for="ir-note">Catatan <span id="ir-req" class="req hidden">*</span></label><textarea id="ir-note" rows="3" class="input" placeholder="mis. Nilai item mounting berbeda dari proposal"></textarea></div>`,
+            onOpen(w) { const sync = () => { const c = radioVal(w, 'ir') === 'Ada catatan'; w.querySelector('#ir-req').classList.toggle('hidden', !c); w.querySelector('#ir-note').required = c; }; w.querySelectorAll('[name="ir"]').forEach((r) => r.addEventListener('change', sync)); sync(); },
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; CRM.S.initialReview(ID, radioVal(form, 'ir'), form.querySelector('#ir-note').value.trim()); UI.toast('Review awal dicatat. Lanjut kirim dokumen ke reviewer.'); refresh(); return true; } });
+        },
+        send() {
+          const s = cur();
+          const def = CRM.defaultReviewers(s).map((r) => r.id);
+          const act = DB.all('crmReviewers').filter((r) => r.status === 'Aktif');
+          UI.formModal({ title: `Kirim versi ${CRM.version(s).v} ke reviewer`, size: 'lg', tone: 'navy', description: s.afterSales ? 'Proyek After Sales & Residential: Lead After Sales menggantikan Lead Engineering & Commercial dan Lead Project.' : 'Default: Lead Engineering & Commercial, Lead Project, Lead Finance & Accounting. Reviewer lain dapat ditambahkan.',
+            body: `<p class="text-sm text-slate-600">Pengiriman dokumen dilakukan di luar sistem (email / WA). Catat tanggal pengiriman ke setiap reviewer; batas review H+${CRM.slaCfg('s_reviewer').days} hari kerja.</p><ul class="divide-y divide-slate-100 rounded-xl border border-slate-200">${act.map((r) => `<li class="flex flex-wrap items-center gap-3 px-4 py-3"><label class="flex min-w-0 flex-1 cursor-pointer items-start gap-3"><input type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-400 text-brand-blue" data-rv="${r.id}" ${def.includes(r.id) ? 'checked' : ''}><span><span class="block text-sm font-medium text-slate-900">${esc(r.title)}</span><span class="block text-xs text-slate-500">${esc(r.name)} · ${CRM.pointsFor(r.title).length} poin default</span></span></label><label class="sr-only" for="sd-${r.id}">Tanggal kirim ke ${esc(r.name)}</label><input id="sd-${r.id}" type="date" class="input input-sm !mt-0 w-40" max="${today}" value="${today}"></li>`).join('')}</ul>`,
+            onSubmit(form) { const list = [...form.querySelectorAll('[data-rv]:checked')].map((c) => ({ reviewerId: c.dataset.rv, sentDate: form.querySelector(`#sd-${c.dataset.rv}`).value || today })); if (!list.length) { UI.toast('Pilih minimal satu reviewer.', { type: 'error' }); return false; } CRM.S.sendToReviewers(ID, list); UI.toast(`Dikirim ke ${list.length} reviewer. Batas review ${fd(CRM.deadline('s_reviewer', list[0].sentDate))}.`); refresh(); return true; } });
+        },
+        'add-reviewer'() {
+          const r = CRM.round(cur()); const used = r.reviewers.map((x) => x.reviewerId);
+          const opts = DB.all('crmReviewers').filter((x) => x.status === 'Aktif' && !used.includes(x.id));
+          if (!opts.length) { UI.toast('Semua reviewer aktif sudah ditambahkan.', { type: 'info' }); return; }
+          UI.formModal({ title: 'Tambah reviewer', body: `<div data-field><label class="label" for="ar">Reviewer <span class="req">*</span></label><select id="ar" class="input" required>${forms.opt(opts.map((x) => [x.id, `${x.title} · ${x.name}`]), '', 'Pilih reviewer…')}</select><p class="hint">mis. Lead departemen lain bila ada ketentuan yang menyangkut ruang lingkupnya.</p></div><div data-field><label class="label" for="ar-d">Tanggal kirim <span class="req">*</span></label><input id="ar-d" type="date" class="input" required max="${today}" value="${today}"></div>`,
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; CRM.S.addReviewer(ID, form.querySelector('#ar').value, form.querySelector('#ar-d').value); UI.toast('Reviewer ditambahkan.'); refresh(); return true; } });
+        },
+        input(reviewerId) {
+          const s = cur(); const x = CRM.round(s).reviewers.find((r) => r.reviewerId === reviewerId);
+          const pts = x.points.length ? x.points : (x.defaultPoints || CRM.pointsFor(x.title)).map((p) => ({ point: p, result: 'Sesuai', pasal: '', review: '', respon: '' }));
+          const isFin = x.title === 'Lead Finance & Accounting';
+          const row = (p, i) => `<div class="rounded-xl border border-slate-200 p-3" data-pt><div class="flex flex-wrap items-center gap-2"><label class="sr-only" for="pt-n-${i}">Poin</label><input id="pt-n-${i}" class="input input-sm !mt-0 min-w-[220px] flex-1 font-medium" data-pn value="${esc(p.point)}"><label class="sr-only" for="pt-r-${i}">Hasil</label><select id="pt-r-${i}" class="input input-sm !mt-0 w-36" data-pr>${forms.opt(['Sesuai', 'Tidak sesuai'], p.result)}</select><label class="sr-only" for="pt-p-${i}">Pasal</label><input id="pt-p-${i}" class="input input-sm !mt-0 w-36" data-pp value="${esc(p.pasal)}" placeholder="Pasal"><button type="button" class="btn btn-ghost btn-sm btn-icon" data-prm aria-label="Hapus poin">${icon('x')}</button></div><label class="sr-only" for="pt-v-${i}">Isi review</label><textarea id="pt-v-${i}" rows="2" class="input input-sm mt-2" data-pv placeholder="Isi review (wajib bila Tidak sesuai)">${esc(p.review)}</textarea></div>`;
+          UI.formModal({ title: `Hasil review — ${x.title}`, size: 'xl', description: `${x.name} · dikirim ${fd(x.sentDate)} · poin default di-snapshot saat dokumen dikirim. Tanda tangan reviewer tetap manual di Lembar Review.`,
+            body: `<div data-field><label class="label" for="ri-date">Tanggal hasil diterima <span class="req">*</span></label><input id="ri-date" type="date" class="input w-48" required min="${x.sentDate}" max="${today}" value="${esc(x.receivedDate || today)}"></div><div id="pts" class="space-y-2">${pts.map(row).join('')}</div><button type="button" id="pt-add" class="btn btn-ghost btn-sm !text-brand-blue">${icon('plus', 'w-4 h-4')}Tambah poin</button>
+              ${isFin ? `<div><label class="label" for="ri-bill">Catatan Ketentuan Penagihan <span class="text-xs font-normal text-slate-500">opsional · diteruskan ke Kotak Masuk SPK/PKS Finance</span></label><textarea id="ri-bill" rows="3" class="input" placeholder="mis. Termin, dokumen pendukung invoice, alamat penagihan, perpajakan">${esc(x.billingNote || '')}</textarea></div>` : ''}`,
+            onOpen(w) { const box = w.querySelector('#pts'); const bindRm = () => box.querySelectorAll('[data-prm]').forEach((b) => { b.onclick = () => { if (box.children.length > 1) b.closest('[data-pt]').remove(); }; }); w.querySelector('#pt-add').addEventListener('click', () => { box.insertAdjacentHTML('beforeend', row({ point: '', result: 'Sesuai', pasal: '', review: '' }, box.children.length + 50)); bindRm(); box.lastElementChild.querySelector('input').focus(); }); bindRm(); },
+            onSubmit(form) {
+              if (!UI.validateRequired(form)) return false;
+              const d = form.querySelector('#ri-date').value; if (d < x.sentDate) { UI.fieldError(form.querySelector('#ri-date'), 'Tidak boleh sebelum tanggal kirim'); return false; }
+              let bad = null;
+              const points = [...form.querySelectorAll('[data-pt]')].map((el) => ({ point: el.querySelector('[data-pn]').value.trim(), result: el.querySelector('[data-pr]').value, pasal: el.querySelector('[data-pp]').value.trim(), review: el.querySelector('[data-pv]').value.trim(), respon: '', _el: el })).filter((p) => p.point);
+              points.forEach((p) => { if (p.result === 'Tidak sesuai' && (!p.review || !p.pasal) && !bad) bad = p; });
+              if (!points.length) { UI.toast('Isi minimal satu poin review.', { type: 'error' }); return false; }
+              if (bad) { UI.fieldError(bad._el.querySelector(bad.pasal ? '[data-pv]' : '[data-pp]'), 'Pasal dan isi review wajib untuk poin Tidak sesuai'); return false; }
+              CRM.S.inputReview(ID, reviewerId, { receivedDate: d, points: points.map(({ _el, ...p }) => p), billingNote: isFin ? form.querySelector('#ri-bill').value.trim() : '' });
+              UI.toast(`Hasil ${x.title} diinput ke Lembar Review.`); refresh(); return true;
+            } });
+        },
+        async recap() {
+          const r = CRM.round(cur()); const m = CRM.roundMismatch(r).length;
+          const res = await UI.confirm({ title: 'Rekap Lembar Review?', message: m ? `${m} poin Tidak sesuai. Status menjadi Konfirmasi ke Klien dengan batas H+${CRM.slaCfg('s_konfirmasi').days}; Lead diberi notifikasi. Cetak Lembar Review untuk ditandatangani reviewer.` : 'Semua poin Sesuai. Cetak Lembar Review, minta tanda tangan reviewer, lalu upload scan-nya sebelum diajukan ke Direksi.', confirmText: 'Rekap', tone: m ? 'warning' : 'primary' });
+          if (!res.confirmed) return; CRM.S.recap(ID); UI.toast(m ? 'Rekap tersimpan. Status: Konfirmasi ke Klien.' : 'Rekap tersimpan. Unduh PDF untuk ditandatangani.', { type: m ? 'warning' : 'success' }); refresh();
+        },
+        scan() {
+          let z;
+          UI.formModal({ title: 'Upload scan Lembar Review bertanda tangan', description: 'Bukti tanda tangan reviewer di atas kertas; wajib ada sebelum diajukan ke Direksi.', body: '<div id="dz-scan"></div>', onOpen(w) { z = dz(w, 'dz-scan', 'Scan Lembar Review (PDF)', true); },
+            onSubmit() { if (!need(z)) return false; CRM.S.uploadScan(ID, fname(z)); UI.toast('Scan Lembar Review bertanda tangan di-upload.'); refresh(); return true; } });
+        },
+        confirm() {
+          const r = CRM.round(cur()); const pts = CRM.roundMismatch(r);
+          UI.formModal({ title: 'Konfirmasi ketidaksesuaian ke klien', size: 'lg', tone: 'navy',
+            body: `<div class="grid gap-4 sm:grid-cols-2"><div data-field><label class="label" for="cf-date">Tanggal konfirmasi <span class="req">*</span></label><input id="cf-date" type="date" class="input" required max="${today}" value="${today}"></div><div data-field><label class="label" for="cf-ch">Saluran <span class="req">*</span></label><select id="cf-ch" class="input" required>${forms.opt(CRM.CHANNELS, 'Email')}</select></div></div>
+              <fieldset><legend class="label">Hasil <span class="req">*</span></legend>${radio('cf', ['Klien menerima review', 'Klien menolak'], 'Klien menerima review')}</fieldset>${respRows(pts)}<div><label class="label" for="cf-note">Catatan</label><textarea id="cf-note" rows="2" class="input"></textarea></div><p class="text-xs text-slate-500">Menerima → Staf meng-upload SPK/PKS revisi, review diulang. Menolak → status Negosiasi.</p>`,
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; const res = radioVal(form, 'cf'); CRM.S.clientConfirm(ID, { date: form.querySelector('#cf-date').value, channel: form.querySelector('#cf-ch').value, result: res, note: form.querySelector('#cf-note').value.trim() }, readResp(form)); UI.toast(res === 'Klien menolak' ? 'Klien menolak. Status: Negosiasi.' : 'Klien menerima. Upload SPK/PKS revisi dari klien.', { type: res === 'Klien menolak' ? 'warning' : 'success' }); refresh(); return true; } });
+        },
+        renego() {
+          const r = CRM.round(cur()); const pts = CRM.roundMismatch(r); let z;
+          UI.formModal({ title: 'Negosiasi ulang dengan klien', size: 'lg', tone: 'navy',
+            body: `<div data-field><label class="label" for="rn-date">Tanggal <span class="req">*</span></label><input id="rn-date" type="date" class="input" required max="${today}" value="${today}"></div><div data-field><label class="label" for="rn-pt">Peserta <span class="req">*</span></label><input id="rn-pt" class="input" required></div>
+              <fieldset><legend class="label">Hasil <span class="req">*</span></legend>${radio('rn', ['Klien setuju', 'Klien tetap menolak'], 'Klien setuju')}</fieldset>${respRows(pts)}<div><label class="label" for="rn-note">Ringkasan hasil</label><textarea id="rn-note" rows="2" class="input"></textarea></div><div id="dz-rn"></div>`,
+            onOpen(w) { z = dz(w, 'dz-rn', 'Notulen negosiasi', true); },
+            onSubmit(form) { if (!UI.validateRequired(form) || !need(z)) return false; const res = radioVal(form, 'rn'); CRM.S.renegotiate(ID, { date: form.querySelector('#rn-date').value, participants: form.querySelector('#rn-pt').value.trim(), result: res, note: form.querySelector('#rn-note').value.trim(), file: fname(z) }, readResp(form)); UI.toast(res === 'Klien setuju' ? 'Klien setuju. Upload SPK/PKS revisi.' : 'Klien tetap menolak. Catat keputusan lanjut / batal.', { type: res === 'Klien setuju' ? 'success' : 'warning' }); refresh(); return true; } });
+        },
+        decide() {
+          UI.formModal({ title: 'Keputusan lanjut atau batal', tone: 'navy', description: 'Hasil koordinasi internal Lead dengan Direksi (di luar sistem).',
+            body: `<fieldset><legend class="label">Keputusan <span class="req">*</span></legend>${radio('dc', ['Lanjut', 'Batal'], 'Lanjut')}</fieldset><div data-field><label class="label" for="dc-r">Alasan <span class="req">*</span></label><textarea id="dc-r" rows="3" class="input" required></textarea></div><p class="text-xs text-slate-500">Batal → status Dibatalkan. Lanjut → upload scan Lembar Review lalu ajukan ke Direksi.</p>`,
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; const c = radioVal(form, 'dc'); CRM.S.decide(ID, c, form.querySelector('#dc-r').value.trim()); UI.toast(c === 'Batal' ? 'SPK/PKS dibatalkan.' : 'Keputusan Lanjut dicatat.', { type: c === 'Batal' ? 'warning' : 'success' }); refresh(); return true; } });
+        },
+        revision() {
+          let z;
+          UI.formModal({ title: 'Upload SPK/PKS revisi dari klien', description: `Tersimpan sebagai versi ${CRM.version(cur()).v + 1}; versi lama tetap dapat dilihat. Review diulang dari pengiriman ke reviewer.`,
+            body: '<div id="dz-rv"></div><div><label class="label" for="rv-note">Catatan revisi</label><textarea id="rv-note" rows="2" class="input" placeholder="mis. Durasi pekerjaan diubah menjadi 45 hari kalender"></textarea></div>', onOpen(w) { z = dz(w, 'dz-rv', 'File SPK/PKS revisi', true); },
+            onSubmit(form) { if (!need(z)) return false; CRM.S.uploadRevision(ID, fname(z), form.querySelector('#rv-note').value.trim()); UI.toast('Versi revisi di-upload. Lead diberi notifikasi untuk mengirim ulang ke reviewer.'); refresh(); return true; } });
+        },
+        async 'submit-dir'() {
+          const res = await UI.confirm({ title: 'Ajukan ke Direksi?', message: 'Lembar Review bertanda tangan terlampir. Persetujuan penandatanganan diberikan Direksi di luar sistem; Lead mencatat hasilnya.', confirmText: 'Ajukan' });
+          if (!res.confirmed) return; CRM.S.submitDirector(ID); UI.toast('Status: Menunggu Persetujuan Direksi.'); refresh();
+        },
+        director() {
+          UI.formModal({ title: 'Persetujuan penandatanganan Direksi', tone: 'navy', body: `<div data-field><label class="label" for="dr-d">Tanggal persetujuan <span class="req">*</span></label><input id="dr-d" type="date" class="input" required max="${today}" value="${today}"></div><div><label class="label" for="dr-n">Catatan</label><textarea id="dr-n" rows="2" class="input"></textarea></div>`,
+            onSubmit(form) { if (!UI.validateRequired(form)) return false; CRM.S.directorApproval(ID, { date: form.querySelector('#dr-d').value, note: form.querySelector('#dr-n').value.trim() }); UI.toast('Persetujuan Direksi dicatat. Status: Menunggu Tanda Tangan.'); refresh(); return true; } });
+        },
+        final() {
+          let z; const s = cur();
+          UI.formModal({ title: 'Upload dokumen final bertanda tangan', tone: 'success', submitText: 'Sahkan & arsipkan', description: 'Setelah disimpan: status Disahkan, dokumen diarsipkan bersama Lembar Review & semua versi (tidak dapat diubah / dihapus), dan Finance menerima notifikasi.',
+            body: `<div data-field><label class="label" for="fn-d">Tanggal ditandatangani kedua pihak <span class="req">*</span></label><input id="fn-d" type="date" class="input" required min="${s.directorApproval ? s.directorApproval.date : ''}" max="${today}" value="${today}"></div><div id="dz-fn"></div>`,
+            onOpen(w) { z = dz(w, 'dz-fn', 'File final (PDF)', true); },
+            onSubmit(form) { if (!UI.validateRequired(form) || !need(z)) return false; const d = form.querySelector('#fn-d').value; if (s.directorApproval && d < s.directorApproval.date) { UI.fieldError(form.querySelector('#fn-d'), 'Tidak boleh sebelum persetujuan Direksi'); return false; } CRM.S.uploadFinal(ID, { file: fname(z), signedDate: d }); UI.toast(`Disahkan. Finance diberi notifikasi; catat serah terima ke Lead terkait maks. ${fd(CRM.deadline('s_serah', d))}.`); tab = 'serah'; refresh(); return true; } });
+        },
+        handover() {
+          const s = cur();
+          const titles = s.afterSales ? ['Lead After Sales & Residential', 'Lead Project'] : ['Lead Engineering & Commercial', 'Lead Project', 'Lead After Sales & Residential'];
+          UI.formModal({ title: 'Catat serah terima ke Lead terkait', description: 'Pengiriman dilakukan manual (email / WA). Centang Lead yang dikirimi dan isi tanggalnya.',
+            body: `<ul class="divide-y divide-slate-100 rounded-xl border border-slate-200">${titles.map((t, i) => `<li class="flex flex-wrap items-center gap-3 px-4 py-3"><label class="flex flex-1 items-center gap-3 text-sm font-medium text-slate-900"><input type="checkbox" class="h-4 w-4 rounded border-slate-400 text-brand-blue" data-hl="${i}" ${i < 2 ? 'checked' : ''}>${t}</label><label class="sr-only" for="hl-${i}">Tanggal kirim ke ${t}</label><input id="hl-${i}" type="date" class="input input-sm !mt-0 w-40" min="${s.final.signedDate}" max="${today}" value="${today}"></li>`).join('')}</ul>`,
+            onSubmit(form) { const leads = [...form.querySelectorAll('[data-hl]:checked')].map((c) => ({ title: titles[c.dataset.hl], date: form.querySelector(`#hl-${c.dataset.hl}`).value })); if (!leads.length) { UI.toast('Pilih minimal satu Lead.', { type: 'error' }); return false; } CRM.S.handover(ID, leads); UI.toast('Serah terima dicatat.'); refresh(); return true; } });
+        },
+      };
+      render();
+    }
+  </script>
+</body>
+</html>

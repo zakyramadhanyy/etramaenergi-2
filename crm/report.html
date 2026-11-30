@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Report Tender & SPK/PKS · ETrama CRM</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.6.2 f: report mingguan tender & SPK/PKS — filter periode, client, kategori, departemen, status;
+       kolom tanggal tiap tahap, lama tahap (hari kerja), status & status SLA; export Excel (CSV) & PDF (cetak). -->
+  <main id="page-content" class="space-y-5">
+    <nav id="tabs" class="flex gap-1 border-b border-slate-200 no-print" role="tablist" aria-label="Jenis report"></nav>
+    <section class="card no-print" aria-label="Filter report">
+      <div class="card-body !pt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
+        <div><label class="label" for="f-from">Periode dari</label><input id="f-from" type="date" class="input"></div>
+        <div><label class="label" for="f-to">Sampai</label><input id="f-to" type="date" class="input"></div>
+        <div><label class="label" for="f-client">Client</label><select id="f-client" class="input"></select></div>
+        <div><label class="label" for="f-cat">Kategori</label><select id="f-cat" class="input"></select></div>
+        <div id="dept-wrap"><label class="label" for="f-dept">Departemen</label><select id="f-dept" class="input"></select></div>
+        <div><label class="label" for="f-status">Status</label><select id="f-status" class="input"></select></div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-6 py-3">
+        <p id="summary" class="text-sm text-slate-600"></p>
+        <div class="flex gap-2"><button type="button" id="reset" class="btn btn-ghost btn-sm">Reset filter</button><button type="button" id="xls" class="btn btn-secondary btn-sm"></button><button type="button" id="pdf" class="btn btn-secondary btn-sm"></button></div>
+      </div>
+    </section>
+    <div class="hidden print:block" id="print-head"></div>
+    <section class="card overflow-hidden"><div class="overflow-x-auto" id="out"></div></section>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'crm', active: 'report', title: 'Report Tender & SPK/PKS', breadcrumb: ['CRM', 'Report'], perm: 'crmReport' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon, formatDate: fd, formatRupiah: rp } = UI;
+      const $ = (id) => document.getElementById(id);
+      const lv = CRM.levelOf(ctx.user);
+      let kind = new URLSearchParams(location.search).get('jenis') === 'spk' ? 'spk' : 'tender';
+      $('xls').innerHTML = `${icon('download', 'w-4 h-4')}Export Excel`;
+      $('pdf').innerHTML = `${icon('printer', 'w-4 h-4')}Export PDF`;
+      if (lv === 'staf') $('dept-wrap').classList.add('hidden');
+
+      const base = () => (kind === 'tender'
+        ? CRM.visible(DB.all('tenders'), ctx.user).map((t) => Object.assign({ rep: CRM.tenderReport(t), date: t.infoDate, label: t.name, no: t.id }, t))
+        : CRM.visible(DB.all('spks'), ctx.user).filter((s) => s.status !== 'Draft register').map((s) => Object.assign({ rep: CRM.spkReport(s), date: s.receivedDate, label: s.project, no: s.docNo }, s)));
+      function setupFilters() {
+        const rows = base();
+        $('tabs').innerHTML = [['tender', 'Report tender', 'target'], ['spk', 'Report SPK/PKS', 'fileText']].map(([k, l, ic]) => `<button type="button" role="tab" aria-selected="${k === kind}" data-k="${k}" class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${k === kind ? 'border-brand-blue text-brand-navy' : 'border-transparent text-slate-500 hover:text-slate-800'}">${icon(ic, 'w-4 h-4')}${l}</button>`).join('');
+        $('tabs').querySelectorAll('[data-k]').forEach((b) => b.addEventListener('click', () => { kind = b.dataset.k; history.replaceState(null, '', `?jenis=${kind}`); setupFilters(); }));
+        $('f-client').innerHTML = CRM.forms.opt([...new Set(rows.map((r) => CRM.clientName(r.clientCode)))].sort(), '', 'Semua client');
+        $('f-cat').innerHTML = CRM.forms.opt(kind === 'tender' ? CRM.CLIENT_CATEGORIES : CRM.PROJECT_CATEGORIES, '', 'Semua kategori');
+        $('f-dept').innerHTML = CRM.forms.opt(Object.entries(CRM.DEPTS), '', 'Semua departemen');
+        $('f-status').innerHTML = CRM.forms.opt(kind === 'tender' ? CRM.TENDER_STATUS : CRM.SPK_STATUS, '', 'Semua status');
+        $('f-from').value = ''; $('f-to').value = '';
+        draw();
+      }
+      ['f-from', 'f-to', 'f-client', 'f-cat', 'f-dept', 'f-status'].forEach((id) => $(id).addEventListener('change', draw));
+      $('reset').addEventListener('click', setupFilters);
+
+      function filtered() {
+        const f = { from: $('f-from').value, to: $('f-to').value, client: $('f-client').value, cat: $('f-cat').value, dept: $('f-dept').value, status: $('f-status').value };
+        return base().filter((r) => (!f.from || (r.date && r.date >= f.from)) && (!f.to || (r.date && r.date <= f.to)) && (!f.client || CRM.clientName(r.clientCode) === f.client)
+          && (!f.cat || r.category === f.cat) && (!f.dept || r.dept === f.dept) && (!f.status || r.status === f.status))
+          .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      }
+      const stageCell = (st) => (st.at ? `<p class="num text-slate-800">${fd(st.at)}</p>${st.days != null ? `<p class="text-2xs text-slate-500 num">${st.days} hk</p>` : ''}` : '<span class="text-slate-300">—</span>');
+      function draw() {
+        const rows = filtered();
+        const stages = rows[0] ? rows[0].rep.stages.map((s) => s.label) : base()[0] ? base()[0].rep.stages.map((s) => s.label) : [];
+        const val = (r) => (kind === 'tender' ? r.rep.value : r.value);
+        const late = rows.filter((r) => r.rep.sla.label === 'Terlewat').length;
+        $('summary').innerHTML = `<b class="text-slate-900 num">${rows.length}</b> ${kind === 'tender' ? 'tender' : 'SPK/PKS'} · nilai <b class="text-slate-900 num">${rp(Calc.sum(rows, val))}</b> · ${late ? `<span class="font-semibold text-[#D02533]">${late} lewat SLA</span>` : 'tidak ada yang lewat SLA'}`;
+        $('print-head').innerHTML = `<p class="text-lg font-bold">Report ${kind === 'tender' ? 'Tender' : 'SPK/PKS'} · ETrama CRM</p><p class="text-xs text-slate-500">Dicetak ${UI.formatDateTime(Cal.nowIso())} · ${$('summary').textContent}</p>`;
+        $('out').innerHTML = rows.length ? `<table class="tbl tbl-compact min-w-[1500px]"><thead><tr><th>${kind === 'tender' ? 'Tender' : 'Nomor dokumen'}</th><th>Client</th><th>Departemen</th><th class="!text-right">Nilai</th>${stages.map((s) => `<th>${esc(s)}</th>`).join('')}<th class="!text-right">Total (hk)</th><th>Status</th><th>SLA</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr><td class="!whitespace-normal min-w-[200px]">${kind === 'tender' ? `${CRM.V.tenderLink(r.id, r.id)}<p class="text-sm text-slate-800">${esc(r.name)}</p>` : `${CRM.V.spkLink(r.id, r.docNo)}<p class="text-xs text-slate-500">${esc(r.docType)} · ${esc(r.project)}</p>`}<p class="text-xs text-slate-500">${esc(r.category)}</p></td>
+            <td class="!whitespace-normal min-w-[160px]">${esc(CRM.clientName(r.clientCode))}</td><td>${esc(CRM.DEPT_SHORT[r.dept])}</td><td class="r num">${rp(val(r))}</td>
+            ${r.rep.stages.map((s) => `<td>${stageCell(s)}</td>`).join('')}<td class="r num">${r.rep.totalDays == null ? '—' : r.rep.totalDays}</td><td>${UI.badge(r.status)}</td><td>${CRM.slaPill(r.rep.sla)}</td></tr>`).join('')}</tbody></table>`
+          : UI.emptyState({ icon: 'chart', title: 'Tidak ada data untuk filter ini', description: 'Ubah periode atau filter lain.' });
+      }
+      $('xls').addEventListener('click', () => {
+        const rows = filtered();
+        if (!rows.length) { UI.toast('Tidak ada data untuk diekspor.', { type: 'error' }); return; }
+        const stages = rows[0].rep.stages.map((s) => s.label);
+        const head = kind === 'tender' ? ['ID tender', 'Nama tender'] : ['ID register', 'Jenis', 'Nomor dokumen', 'Nama proyek'];
+        const out = [head.concat(['Client', 'Kategori', 'Departemen', 'Nilai (Rp)'], ...stages.map((s) => [`${s} (tanggal)`, `${s} (lama, hari kerja)`]), ['Total (hari kerja)', 'Status', 'Status SLA', 'Langkah tertahan', 'Pelaku'])];
+        rows.forEach((r) => {
+          const task = r.rep.tasks[0];
+          out.push((kind === 'tender' ? [r.id, r.name] : [r.id, r.docType, r.docNo, r.project]).concat([CRM.clientName(r.clientCode), r.category, CRM.DEPTS[r.dept], kind === 'tender' ? r.rep.value : r.value], ...r.rep.stages.map((s) => [s.at ? fd(s.at) : '', s.days == null ? '' : s.days]), [r.rep.totalDays == null ? '' : r.rep.totalDays, r.status, r.rep.sla.label, task ? task.label : '', task ? `${task.actor} · ${task.who || ''}` : '']));
+        });
+        UI.exportCsv(`report-${kind === 'tender' ? 'tender' : 'spk-pks'}-${MOCK.today}.xlsx`, out);
+        DB.log({ action: `Export report ${kind === 'tender' ? 'tender' : 'SPK/PKS'} (Excel)`, docNo: '—', module: 'CRM · Report', reason: `${rows.length} baris` });
+      });
+      $('pdf').addEventListener('click', () => { DB.log({ action: `Export report ${kind === 'tender' ? 'tender' : 'SPK/PKS'} (PDF)`, docNo: '—', module: 'CRM · Report' }); UI.exportPdf(); });
+      setupFilters();
+    }
+  </script>
+</body>
+</html>

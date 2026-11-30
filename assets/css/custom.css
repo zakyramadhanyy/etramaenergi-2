@@ -279,3 +279,6 @@ input.input-sm, select.input-sm { height: 2.25rem; margin-top: 0; padding-top: .
 .tbl tbody tr.row-new td:first-child { box-shadow: inset 3px 0 0 #2563EB; }
 /* Feedback klien #8: baris tujuan dari link silang antar-menu */
 .tbl tbody tr.row-focus td { background: #FFF8E1; transition: background .6s; }
+
+/* CRM: baris yang melewati SLA (penanda kiri merah, status tetap berteks). */
+.row-late td:first-child { box-shadow: inset 3px 0 0 #E5484D; }

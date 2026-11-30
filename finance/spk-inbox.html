@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kotak Masuk SPK/PKS · ETrama Finance</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!--
+    PRD CRM §2.4 & §3.6.2 e (serah terima): SPK/PKS berstatus Disahkan di CRM masuk ke tab ini, menggantikan email & WA Grup.
+    Staf Finance membuat Sales Order dengan data terisi otomatis; alur, validasi, dan UI form Sales Order tetap Finance 1.0.
+  -->
+  <main id="page-content" class="space-y-6">
+    <div id="tabs"></div>
+    <div class="flex flex-wrap items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">
+      <span class="mt-0.5 text-brand-blue" data-icon="inbox"></span>
+      <p class="flex-1">SPK/PKS yang sudah <b>disahkan di CRM</b> (ditandatangani kedua pihak) masuk ke sini beserta dokumen final, hasil review poin Finance, dan Catatan Ketentuan Penagihan. Klik <b>Buat Sales Order</b> agar client, nomor, jenis, proyek, nilai, dan file terisi otomatis. Input Sales Order manual (mis. PO Klien) tetap tersedia di tab Daftar Sales Order.</p>
+    </div>
+    <div id="table"></div>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'finance', active: 'spk-inbox', title: 'Kotak Masuk SPK/PKS', breadcrumb: ['Finance', 'Sales Order', 'Kotak Masuk SPK/PKS'], perm: 'so' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon, formatDate: fd, formatDateTime: fdt, formatRupiah: rp } = UI;
+      document.getElementById('tabs').innerHTML = View.soTabs('inbox');
+      document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+      const canCreate = Layout.can('so', 'buat');
+      const createReason = 'Sales Order dibuat oleh Staf Finance. Level Anda dapat melihat dokumen.';
+      const rows = () => DB.all('spks').filter((s) => ['Disahkan', 'SO Dibuat'].includes(s.status)).map((s) => Object.assign({}, s, {
+        clientName: CRM.clientName(s.clientCode), state: s.soNo ? 'SO dibuat' : 'Menunggu SO', signed: s.final.signedDate,
+        openedByMe: s.financeOpened.some((o) => o.userId === ctx.user.id), isNew: !s.soNo && !s.financeOpened.some((o) => o.userId === ctx.user.id),
+      })).sort((a, b) => (a.soNo ? 1 : 0) - (b.soNo ? 1 : 0) || b.final.at.localeCompare(a.final.at));
+
+      const createBtn = (s, sm) => (s.soNo ? View.soLink(s.soNo) : canCreate
+        ? `<a href="sales-order-form.html?spk=${encodeURIComponent(s.id)}" class="btn btn-primary ${sm ? 'btn-sm' : ''}">${icon('filePlus', 'w-4 h-4')}Buat Sales Order</a>`
+        : UI.disabledButton(`${icon('filePlus', 'w-4 h-4')}Buat Sales Order`, createReason, `btn btn-primary ${sm ? 'btn-sm' : ''}`));
+      const table = new UI.DataTable(document.getElementById('table'), {
+        data: rows(), pageSize: 10, searchPlaceholder: 'Cari no. dokumen, client, proyek…', searchKeys: ['docNo', 'clientName', 'project'],
+        filters: [{ key: 'state', label: 'Status', allLabel: 'Semua status', options: ['Menunggu SO', 'SO dibuat'] }, { key: 'docType', label: 'Jenis', options: CRM.DOC_TYPES }],
+        empty: { icon: 'inbox', title: 'Kotak masuk kosong', description: 'SPK/PKS yang disahkan di CRM akan muncul di sini dan memicu notifikasi.' },
+        rowClass: (r) => `${r.isNew ? 'row-new' : ''} cursor-pointer hover:bg-slate-50`,
+        columns: [
+          { key: 'docNo', label: 'Dokumen', sortable: true, render: (r) => `<button type="button" class="font-mono text-sm font-medium text-slate-900 hover:text-brand-blue" data-open="${r.id}">${esc(r.docNo)}</button>${r.isNew ? ' <span class="ml-1 rounded-full bg-brand-blue px-1.5 py-px text-2xs font-bold text-white">Baru</span>' : ''}<p class="text-xs text-slate-500">${esc(r.docType)} · ${esc(CRM.DEPT_SHORT[r.dept])}</p>` },
+          { key: 'clientName', label: 'Client & proyek', sortable: true, className: '!whitespace-normal min-w-[240px]', render: (r) => `<p class="font-medium text-slate-900">${esc(r.clientName)}</p><p class="text-sm text-slate-600">${esc(r.project)}</p>` },
+          { key: 'value', label: 'Nilai dokumen', align: 'right', sortable: true, render: (r) => View.money(r.value, { weight: 'font-medium' }) },
+          { key: 'signed', label: 'Disahkan', sortable: true, render: (r) => `<p class="num">${fd(r.signed)}</p><p class="text-xs text-slate-500 num">masuk ${fdt(r.final.at)}</p>` },
+          { key: 'state', label: 'Status', render: (r) => (r.soNo ? UI.badge('SO Dibuat') : UI.badge('Menunggu SO', { tone: 'yellow', icon: 'clock' })) },
+          { key: 'act', label: 'Aksi', align: 'right', render: (r) => `<div class="flex items-center justify-end gap-2"><button type="button" class="btn btn-secondary btn-sm" data-open="${r.id}">${icon('eye', 'w-4 h-4')}Lihat</button>${r.soNo ? '' : createBtn(r, true)}</div>` },
+        ],
+        onRender(root) { root.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); open(b.dataset.open); })); },
+      });
+      document.getElementById('table').addEventListener('click', (e) => {
+        if (e.target.closest('a, button, input, select')) return;
+        const b = e.target.closest('tr')?.querySelector('[data-open]'); if (b) open(b.dataset.open);
+      });
+
+      function open(id) {
+        CRM.Finance.markOpened(id, ctx.user);
+        const s = CRM.spk(id);
+        const notes = CRM.Finance.billingNotes(s);
+        const fin = CRM.Finance.financePoints(s);
+        const r = CRM.round(s);
+        UI.drawer({
+          title: `${s.docType} ${s.docNo}`, width: 'max-w-2xl',
+          subtitle: `${UI.badge(s.soNo ? 'SO Dibuat' : 'Disahkan')} <span class="ml-1 text-slate-500">${esc(CRM.clientName(s.clientCode))}</span>`,
+          body: `<div class="space-y-6">
+            <section><h3 class="text-sm font-semibold text-slate-900">Informasi kontrak</h3>
+              <dl class="mt-3 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">${[['Client', esc(CRM.clientName(s.clientCode))], ['Nama proyek', esc(s.project)], ['Jenis dokumen', esc(s.docType)], ['Nomor dokumen', `<span class="font-mono">${esc(s.docNo)}</span>`], ['Nilai dokumen', `<span class="num">${rp(s.value)}</span>`], ['Kategori proyek', esc(s.category)], ['Ditandatangani kedua pihak', fd(s.final.signedDate)], ['Departemen CRM', esc(CRM.DEPTS[s.dept])]].map(([k, v]) => `<div><dt class="text-xs text-slate-500">${k}</dt><dd class="mt-0.5 font-medium text-slate-900">${v}</dd></div>`).join('')}</dl></section>
+            <section><h3 class="text-sm font-semibold text-slate-900">Dokumen final</h3><div class="mt-2 flex flex-wrap gap-2">${CRM.V.file(s.final.file)}${r && r.scan ? CRM.V.file(r.scan.name) : ''}<a class="btn btn-ghost btn-sm !text-brand-blue" href="${Layout.url(`crm/lembar-review.html?id=${encodeURIComponent(s.id)}`)}" target="_blank" rel="noopener">${icon('printer', 'w-4 h-4')}Lembar Review</a></div></section>
+            <section class="rounded-xl border ${notes.length ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'} p-4"><h3 class="flex items-center gap-2 text-sm font-semibold ${notes.length ? 'text-emerald-900' : 'text-slate-700'}">${icon('receipt', 'w-4 h-4')}Catatan Ketentuan Penagihan</h3>${notes.length ? notes.map((n) => `<p class="mt-2 text-sm text-emerald-900">${esc(n.note)}</p><p class="text-xs text-emerald-700">— ${esc(n.name)}, ${esc(n.title)}${s.rounds.length > 1 ? ` · putaran ${n.round}` : ''}</p>`).join('') : '<p class="mt-1 text-sm text-slate-500">Tidak ada catatan khusus dari Lead Finance & Accounting.</p>'}</section>
+            <section><h3 class="text-sm font-semibold text-slate-900">Hasil review poin Finance (Lembar Review)</h3>${fin.length ? `<ul class="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">${fin.map((p) => `<li class="px-4 py-2.5"><div class="flex flex-wrap items-center justify-between gap-2"><p class="text-sm font-medium text-slate-900">${esc(p.point)}${p.pasal ? ` <span class="text-xs font-normal text-slate-500">· ${esc(p.pasal)}</span>` : ''}</p>${UI.badge(p.result)}</div>${p.review ? `<p class="mt-0.5 text-sm text-slate-600">${esc(p.review)}</p>` : ''}${p.respon ? `<p class="mt-0.5 text-xs text-slate-500">Respon klien: ${esc(p.respon)}</p>` : ''}</li>`).join('')}</ul>` : '<p class="mt-1 text-sm text-slate-500">Lead Finance & Accounting tidak termasuk reviewer dokumen ini.</p>'}</section>
+            <section><h3 class="text-sm font-semibold text-slate-900">Dibuka oleh</h3><ul class="mt-2 space-y-1 text-sm">${CRM.spk(id).financeOpened.map((o) => `<li class="flex justify-between gap-3"><span>${esc(CRM.userName(o.userId))}</span><span class="text-xs text-slate-500 num">${fdt(o.at)}</span></li>`).join('')}</ul></section>
+            <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">Term of Payment (dibaca AI), dokumen jaminan, dan Staf BD tetap dilengkapi di form Sales Order Finance 1.0.</p>
+          </div>`,
+          footer: `<button type="button" class="btn btn-secondary" data-close-drawer>Tutup</button>${createBtn(s)}`,
+          onOpen(w) { w.querySelector('[data-close-drawer]').addEventListener('click', () => w.querySelector('[data-close]').click()); },
+          onClose() { table.setData(rows()); },
+        });
+      }
+      const qid = new URLSearchParams(location.search).get('id');
+      if (qid && CRM.spk(qid) && CRM.spk(qid).final) open(qid);
+    }
+  </script>
+</body>
+</html>

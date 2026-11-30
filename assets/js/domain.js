@@ -14,7 +14,7 @@
   /* =====================================================================
    * DB
    * ===================================================================== */
-  const PREFIX = 'etrama.db.v4.'; // v4: diskon %, termin PO → invoice vendor otomatis
+  const PREFIX = 'etrama.db.v5.'; // v5: CRM Module 1.0 (tender, SPK/PKS, user & role CRM)
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const cache = {};
   const DB = {
@@ -468,6 +468,12 @@
       return `<nav class="flex gap-1 border-b border-slate-200" aria-label="Sub-menu Purchase Order">${tabs.map(([k, l, h, extra]) => `<a href="${Layout.url(h)}" class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${k === active ? 'border-brand-blue text-brand-blue' : 'border-transparent text-slate-500 hover:text-slate-800'}" ${k === active ? 'aria-current="page"' : ''}>${l}${extra}</a>`).join('')}</nav>`;
     },
     bastLink(id, label) { return View.docLink(`finance/bast.html?id=${encodeURIComponent(id)}`, label || id); },
+    /** Tab menu Sales Order: daftar SO + Kotak Masuk SPK/PKS dari CRM (PRD CRM §3.6.2 e — "perubahan kecil pada menu Sales Order"). */
+    soTabs(active) {
+      const n = (DB.all('spks') || []).filter((x) => x.status === 'Disahkan' && !x.soNo).length;
+      const tabs = [['so', 'Daftar Sales Order', 'finance/sales-order-list.html', ''], ['inbox', 'Kotak Masuk SPK/PKS', 'finance/spk-inbox.html', n ? `<span class="rounded-full bg-brand-blue px-1.5 text-2xs font-semibold leading-5 text-white num">${n}</span>` : '']];
+      return `<nav class="flex gap-1 border-b border-slate-200" aria-label="Sub-menu Sales Order">${tabs.map(([k, l, h, extra]) => `<a href="${Layout.url(h)}" class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${k === active ? 'border-brand-blue text-brand-blue' : 'border-transparent text-slate-500 hover:text-slate-800'}" ${k === active ? 'aria-current="page"' : ''}>${l}${extra}</a>`).join('')}</nav>`;
+    },
     /** Timeline riwayat: items = [{ at, title, by, note, tone }] */
     timeline(items) {
       if (!items.length) return UI.emptyState({ icon: 'history', title: 'Belum ada riwayat' });

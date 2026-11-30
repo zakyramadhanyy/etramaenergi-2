@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Template Checklist · ETrama</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.3 e & §3.6.1 b: template checklist dokumen pendaftaran & proposal — tambah, ubah, nonaktifkan. -->
+  <main id="page-content" class="space-y-6">
+    <div id="tabs"></div>
+    <div id="ro"></div>
+    <div class="flex flex-wrap items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900"><span class="mt-0.5 text-brand-blue" data-icon="info"></span><p class="flex-1">Template menjadi <b>daftar awal</b> saat Admin Tender / Staf Marketing membuat checklist tender, lalu dapat disesuaikan per tender. Mengubah template tidak mengubah checklist tender yang sudah dibuat. Dokumen <b>wajib</b> menahan kelengkapan checklist. Departemen penyedia hanya keterangan asal dokumen, bukan akses sistem.</p></div>
+    <div id="kpi" class="grid gap-5 sm:grid-cols-3"></div>
+    <div id="table"></div>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const asCrm = new URLSearchParams(location.search).get('portal') === 'crm';
+    const ctx = Layout.init(asCrm
+      ? { portal: 'crm', active: 'crm-config', title: 'Pengaturan CRM', breadcrumb: ['CRM', 'Pengaturan', 'Template Checklist'], perm: 'crmConfig' }
+      : { portal: 'super-admin', active: 'crm-checklist', title: 'Template Checklist Dokumen', breadcrumb: ['Super Admin', 'Pengaturan CRM', 'Template Checklist'] });
+    if (ctx.allowed !== false) main();
+    function main() {
+      const { esc, icon } = UI;
+      const canEdit = ctx.perms.crmConfig === 'kelola';
+      document.getElementById('tabs').innerHTML = CRM.V.configTabs('checklist', ctx.portal);
+      document.querySelectorAll('[data-icon]').forEach((el) => { el.innerHTML = icon(el.dataset.icon); });
+      if (!canEdit) document.getElementById('ro').innerHTML = CRM.V.readOnlyNote();
+      const rows = () => DB.all('crmChecklistTemplates').map((t) => Object.assign({}, t, { wajib: t.required ? 'Wajib' : 'Opsional' }));
+      function kpis() {
+        const all = DB.all('crmChecklistTemplates').filter((t) => t.status === 'Aktif');
+        document.getElementById('kpi').innerHTML = ['Pendaftaran', 'Proposal'].map((st) => { const l = all.filter((t) => t.stage === st); return View.kpi(`Template ${st.toLowerCase()} aktif`, l.length, `${l.filter((t) => t.required).length} wajib · ${l.length - l.filter((t) => t.required).length} opsional`); }).join('')
+          + View.kpi('Template nonaktif', DB.all('crmChecklistTemplates').filter((t) => t.status === 'Nonaktif').length, 'Tidak dipakai di checklist baru');
+      }
+      const table = new UI.DataTable(document.getElementById('table'), {
+        data: rows(), pageSize: 25, searchPlaceholder: 'Cari nama dokumen atau departemen…', searchKeys: ['name', 'provider', 'group'],
+        filters: [{ key: 'stage', label: 'Tahap', options: ['Pendaftaran', 'Proposal'] }, { key: 'group', label: 'Kelompok', options: CRM.DOC_GROUPS }, { key: 'wajib', label: 'Wajib', allLabel: 'Wajib & opsional', options: ['Wajib', 'Opsional'] }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
+        actions: canEdit ? `<button type="button" class="btn btn-primary" id="add">${icon('plus')}Tambah dokumen</button>` : '',
+        columns: [
+          { key: 'stage', label: 'Tahap', sortable: true, render: (t) => `<span class="rounded-md ${t.stage === 'Proposal' ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'} px-2 py-0.5 text-xs font-semibold">${esc(t.stage)}</span>` },
+          { key: 'name', label: 'Nama dokumen', sortable: true, className: '!whitespace-normal min-w-[260px]', render: (t) => `<p class="font-medium text-slate-900">${esc(t.name)}</p><p class="font-mono text-xs text-slate-400">${esc(t.id)}</p>` },
+          { key: 'group', label: 'Kelompok', sortable: true },
+          { key: 'provider', label: 'Departemen penyedia', sortable: true, className: '!whitespace-normal' },
+          { key: 'wajib', label: 'Wajib', render: (t) => (t.required ? '<span class="font-medium text-slate-900">Wajib</span>' : '<span class="text-slate-500">Opsional</span>') },
+          { key: 'status', label: 'Status', render: (t) => UI.badge(t.status) },
+          { key: 'aksi', label: 'Aksi', align: 'right', render: (t) => (canEdit ? `<div class="flex justify-end gap-1"><button type="button" class="btn btn-secondary btn-sm" data-edit="${t.id}">${icon('pencil', 'w-3.5 h-3.5')}Edit</button><button type="button" class="btn btn-ghost btn-sm" data-toggle="${t.id}">${t.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}</button></div>` : '') },
+        ],
+        onRender(root) {
+          root.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => form(b.dataset.edit)));
+          root.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.toggle)));
+        },
+      });
+      const refresh = () => { table.setData(rows()); kpis(); };
+      const addBtn = document.getElementById('add'); if (addBtn) addBtn.addEventListener('click', () => form(null));
+      kpis();
+
+      function form(id) {
+        const t = id ? DB.find('crmChecklistTemplates', (x) => x.id === id) : null;
+        UI.formModal({
+          title: t ? `Edit template ${t.id}` : 'Tambah dokumen template', description: 'Perubahan hanya berlaku untuk checklist yang dibuat setelah disimpan.',
+          body: `<div class="grid gap-4 sm:grid-cols-2"><div data-field><label class="label" for="t-stage">Tahap <span class="req">*</span></label><select id="t-stage" class="input" required>${CRM.forms.opt(['Pendaftaran', 'Proposal'], t ? t.stage : 'Pendaftaran')}</select></div><div data-field><label class="label" for="t-group">Kelompok dokumen <span class="req">*</span></label><select id="t-group" class="input" required>${CRM.forms.opt(CRM.DOC_GROUPS, t ? t.group : '', 'Pilih…')}</select></div></div>
+            <div data-field><label class="label" for="t-name">Nama dokumen <span class="req">*</span></label><input id="t-name" class="input" required value="${esc(t ? t.name : '')}" placeholder="mis. NIB, NPWP, sertifikat perusahaan, surat jaminan, BOM"></div>
+            <div data-field><label class="label" for="t-prov">Departemen penyedia <span class="req">*</span></label><input id="t-prov" class="input" required value="${esc(t ? t.provider : '')}" placeholder="mis. Legal, Engineering, HRGA"><p class="hint">Label asal dokumen saja, bukan akses sistem.</p></div>
+            <label class="flex items-center gap-2 text-sm text-slate-700"><input id="t-req" type="checkbox" class="h-4 w-4 rounded border-slate-400 text-brand-blue" ${!t || t.required ? 'checked' : ''}>Wajib — menahan kelengkapan checklist</label>`,
+          onSubmit(f) {
+            if (!UI.validateRequired(f)) return false;
+            const data = { stage: f.querySelector('#t-stage').value, group: f.querySelector('#t-group').value, name: f.querySelector('#t-name').value.trim(), provider: f.querySelector('#t-prov').value.trim(), required: f.querySelector('#t-req').checked };
+            if (DB.find('crmChecklistTemplates', (x) => x.stage === data.stage && x.name.toLowerCase() === data.name.toLowerCase() && x.id !== id)) { UI.fieldError(f.querySelector('#t-name'), `Dokumen ini sudah ada di template ${data.stage}`); return false; }
+            if (t) {
+              const L = { stage: 'Tahap', group: 'Kelompok', name: 'Nama', provider: 'Departemen penyedia', required: 'Wajib' };
+              const changes = Object.keys(data).filter((k) => t[k] !== data[k]).map((k) => ({ field: L[k], before: k === 'required' ? (t[k] ? 'Ya' : 'Tidak') : t[k], after: k === 'required' ? (data[k] ? 'Ya' : 'Tidak') : data[k] }));
+              DB.update('crmChecklistTemplates', (x) => x.id === id, (x) => Object.assign(x, data));
+              DB.log({ action: 'Mengubah template checklist', docNo: id, module: 'Pengaturan CRM', changes });
+              UI.toast('Template diperbarui.');
+            } else {
+              const nid = 'CK-' + String(Math.max(0, ...DB.all('crmChecklistTemplates').map((x) => parseInt(x.id.slice(3), 10))) + 1).padStart(2, '0');
+              DB.insert('crmChecklistTemplates', Object.assign({ id: nid, status: 'Aktif' }, data));
+              DB.log({ action: 'Menambah template checklist', docNo: nid, module: 'Pengaturan CRM', changes: [{ field: data.stage, before: '—', after: data.name }] });
+              UI.toast('Dokumen ditambahkan ke template.');
+            }
+            refresh(); return true;
+          },
+        });
+      }
+      function toggle(id) {
+        const t = DB.find('crmChecklistTemplates', (x) => x.id === id); const to = t.status === 'Aktif' ? 'Nonaktif' : 'Aktif';
+        DB.update('crmChecklistTemplates', (x) => x.id === id, (x) => { x.status = to; });
+        DB.log({ action: to === 'Aktif' ? 'Mengaktifkan template checklist' : 'Menonaktifkan template checklist', docNo: id, module: 'Pengaturan CRM', changes: [{ field: 'Status', before: t.status, after: to }] });
+        UI.toast(`${t.name} ${to === 'Aktif' ? 'diaktifkan' : 'dinonaktifkan'}.`); refresh();
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SPK / PKS · ETrama CRM</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.6.2 e (SOP 04.002): daftar SPK/PKS dengan status & penanda SLA (aman, mendekati, terlewat). -->
+  <main id="page-content" class="space-y-6">
+    <div id="scope"></div>
+    <div id="kpi" class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4"></div>
+    <div id="table"></div>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'crm', active: 'spk-list', title: 'SPK / PKS', breadcrumb: ['CRM', 'Review & Pengesahan SPK/PKS'], perm: 'crmSpk' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon } = UI;
+      const lv = CRM.levelOf(ctx.user);
+      const params = new URLSearchParams(location.search);
+      if (lv === 'staf') document.getElementById('scope').innerHTML = `<p class="flex items-center gap-2 text-sm text-slate-600">${icon('info', 'w-4 h-4 text-slate-400')}Menampilkan SPK/PKS departemen <b class="font-semibold text-slate-800">${esc(CRM.DEPTS[CRM.deptOf(ctx.user)])}</b>.</p>`;
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      const period = (d) => (d ? `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : 'Belum diterima');
+
+      const data = CRM.visible(DB.all('spks'), ctx.user).map((s) => {
+        const tasks = CRM.spkTasks(s); const sla = CRM.slaSummary(tasks, ['SO Dibuat', 'Dibatalkan'].includes(s.status));
+        return Object.assign({}, s, { clientName: CRM.clientName(s.clientCode), deptName: CRM.DEPTS[s.dept], tasks, next: tasks[0], sla, slaLabel: sla.label, periode: period(s.receivedDate), typeLabel: s.docType || 'Draft' });
+      }).sort((a, b) => (b.receivedDate || '9').localeCompare(a.receivedDate || '9') || b.id.localeCompare(a.id));
+
+      const cnt = (st) => data.filter((r) => st.includes(r.status));
+      const kpi = (label, list, sub, href, o) => View.kpi(label, list.length, `${View.money(Calc.sum(list, (r) => r.value), { weight: 'font-medium' })}${sub ? ` · ${sub}` : ''}`, Object.assign({ href }, o || {}));
+      const inbox = cnt(['Disahkan']);
+      document.getElementById('kpi').innerHTML = [
+        kpi('Dalam review', cnt(['Review Awal', 'Review Reviewer']), '', 'crm/spk-list.html?status=Review Reviewer'),
+        kpi('Konfirmasi & negosiasi', cnt(['Konfirmasi ke Klien', 'Negosiasi']), '', 'crm/spk-list.html?status=Konfirmasi ke Klien'),
+        kpi('Menunggu Direksi / TTD', cnt(['Menunggu Persetujuan Direksi', 'Menunggu Tanda Tangan']), '', 'crm/spk-list.html?status=Menunggu Persetujuan Direksi'),
+        kpi('Disahkan, belum SO', inbox, 'di Kotak Masuk Finance', 'crm/spk-list.html?status=Disahkan', { badge: inbox.length ? View.delta('Serah terima', 'yellow') : '' }),
+      ].join('');
+
+      const table = new UI.DataTable(document.getElementById('table'), {
+        data, pageSize: 10, searchPlaceholder: 'Cari no. dokumen, client, proyek…', searchKeys: ['docNo', 'clientName', 'project', 'id'],
+        filters: [
+          { key: 'typeLabel', label: 'Jenis', options: CRM.DOC_TYPES.concat('Draft') },
+          { key: 'clientName', label: 'Client', options: [...new Set(data.map((r) => r.clientName))].sort() },
+          { key: 'category', label: 'Kategori proyek', options: CRM.PROJECT_CATEGORIES },
+          ...(lv === 'staf' ? [] : [{ key: 'deptName', label: 'Departemen', options: Object.values(CRM.DEPTS) }]),
+          { key: 'status', label: 'Status', options: ['Draft register'].concat(CRM.SPK_STATUS) },
+          { key: 'periode', label: 'Periode', allLabel: 'Semua periode', options: [...new Set(data.map((r) => r.periode))] },
+          { key: 'slaLabel', label: 'SLA', allLabel: 'Semua status SLA', options: ['Terlewat', 'Mendekati', 'Aman', 'Selesai'] },
+        ],
+        actions: lv ? `<a href="spk-form.html" class="btn btn-primary">${icon('plus')}Register SPK/PKS</a>` : '',
+        empty: { icon: 'fileText', title: 'Belum ada SPK/PKS', description: 'SPK, PKS, atau Kontrak Kerja yang diterima dari klien diregister di sini untuk direview dan disahkan.' },
+        rowClass: (r) => `cursor-pointer hover:bg-slate-50 ${r.sla.label === 'Terlewat' ? 'row-late' : ''}`,
+        columns: [
+          { key: 'docNo', label: 'Dokumen', sortable: true, className: 'min-w-[200px]', render: (r) => `<a href="spk-detail.html?id=${encodeURIComponent(r.id)}" class="row-link font-mono text-sm font-medium text-slate-900 hover:text-brand-blue">${esc(r.docNo || 'Belum ada nomor')}</a><p class="text-xs text-slate-500">${esc(r.docType || 'Draft register')} · <span class="font-mono">${esc(r.id)}</span></p>` },
+          { key: 'clientName', label: 'Client & proyek', sortable: true, className: '!whitespace-normal min-w-[240px]', render: (r) => `<p class="font-medium text-slate-900">${esc(r.clientName)}</p><p class="text-sm text-slate-600">${esc(r.project)}</p>${r.afterSales ? '<p class="mt-0.5 text-xs font-medium text-violet-700">After Sales & Residential</p>' : ''}` },
+          { key: 'value', label: 'Nilai', align: 'right', sortable: true, render: (r) => View.money(r.value, { weight: 'font-medium' }) },
+          { key: 'deptName', label: 'Departemen', sortable: true, render: (r) => CRM.V.deptChip(r.dept) },
+          { key: 'status', label: 'Status', sortable: true, render: (r) => `${UI.badge(r.status)}${r.soNo ? `<p class="mt-1">${View.soLink(r.soNo)}</p>` : ''}` },
+          { key: 'slaLabel', label: 'SLA & langkah berikutnya', className: '!whitespace-normal min-w-[250px]', render: (r) => (r.next ? `<div class="mb-1">${CRM.slaPill(r.sla)}</div>${CRM.V.taskRow(r.next)}` : CRM.slaPill(r.sla)) },
+        ],
+      });
+      const setFilter = (key, val) => { const s = document.querySelector(`#table [data-filter="${key}"]`); if (s && [...s.options].some((o) => o.value === val)) { s.value = val; s.dispatchEvent(new Event('change')); } };
+      ['status', 'sla:slaLabel', 'dept:deptName'].forEach((p) => { const [q, k] = p.split(':'); const v = params.get(q); if (v) setFilter(k || q, q === 'dept' ? CRM.DEPTS[v] : v); });
+      document.getElementById('table').addEventListener('click', (e) => {
+        if (e.target.closest('a, button, input, select')) return;
+        const link = e.target.closest('tr')?.querySelector('.row-link');
+        if (link) location.href = link.href;
+      });
+      void table;
+    }
+  </script>
+</body>
+</html>

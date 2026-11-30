@@ -139,6 +139,12 @@ window.UI = (function () {
     table: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
     filePlus: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6M12 12v6"/>',
     refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    mapPin: '<path d="M20 10c0 4.99-5.54 10.19-7.4 11.79a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+    award: '<path d="m15.48 12.89 1.51 8.53a.5.5 0 0 1-.81.47l-3.58-2.69a1 1 0 0 0-1.2 0l-3.59 2.69a.5.5 0 0 1-.81-.47l1.51-8.53"/><circle cx="12" cy="8" r="6"/>',
+    archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    handshake: '<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/>',
     sliders: '<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>',
   };
   function icon(name, cls) {
@@ -194,6 +200,34 @@ window.UI = (function () {
     'Lewat SLA': ['red', 'alert'],
     'Sudah dicek': ['green', 'checkCheck'],
     'Belum dicek': ['yellow', 'clock'],
+    // CRM — status tender (PRD CRM §3.3 a)
+    'Pendaftaran': ['gray', 'fileText'],
+    'Menunggu Keputusan': ['yellow', 'clock'],
+    'Terdaftar': ['blue', 'checkCircle'],
+    'Penyusunan Proposal': ['blue', 'pencil'],
+    'Proposal Terkirim': ['blue', 'send'],
+    'Klarifikasi': ['orange', 'users'],
+    'Negosiasi': ['orange', 'refresh'],
+    'Menang': ['green', 'award'],
+    'Tidak Ikut': ['gray', 'minus'],
+    'Tidak Lolos': ['red', 'xCircle'],
+    'Tidak Menang': ['red', 'xCircle'],
+    // CRM — status SPK/PKS (PRD CRM §3.6.2 e)
+    'Draft register': ['gray', 'file'],
+    'Review Awal': ['blue', 'eye'],
+    'Review Reviewer': ['blue', 'eye'],
+    'Konfirmasi ke Klien': ['yellow', 'send'],
+    'Menunggu Persetujuan Direksi': ['yellow', 'clock'],
+    'Menunggu Tanda Tangan': ['yellow', 'pencil'],
+    'Disahkan': ['green', 'badgeCheck'],
+    'SO Dibuat': ['green', 'checkCheck'],
+    // CRM — checklist & hasil review
+    'Diterima': ['green', 'check'],
+    'Belum Diterima': ['gray', 'clock'],
+    'Lengkap': ['green', 'checkCheck'],
+    'Kurang': ['red', 'alert'],
+    'Sesuai': ['green', 'check'],
+    'Tidak sesuai': ['red', 'xCircle'],
   };
   /** badge('Overdue') atau badge('Teks bebas', { tone: 'blue', icon: 'info' }) */
   function badge(status, opts) {

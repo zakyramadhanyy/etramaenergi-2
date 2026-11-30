@@ -44,14 +44,14 @@
     // Jenis entitas diturunkan dari pola nomor dokumen.
     function entityOf(l) {
       const d = String(l.docNo || '');
-      return /^SO\//.test(d) ? 'Sales Order' : /^INV\//.test(d) ? 'Invoice' : /^BAST|^BA/.test(d) ? 'BAST' : /^PO-|^PO\//.test(d) ? 'Purchase Order' : /^CL-/.test(d) ? 'Client' : /^VD-/.test(d) ? 'Vendor' : /^BD-/.test(d) ? 'Staf BD' : /^U-|@/.test(d) ? 'User' : /^R-/.test(d) ? 'Role' : l.module === 'Pembayaran Vendor' || l.module === 'Purchase Order' ? 'Invoice Vendor' : 'Lainnya';
+      return /^SO\//.test(d) ? 'Sales Order' : /^INV\//.test(d) ? 'Invoice' : /^BAST|^BA/.test(d) ? 'BAST' : /^PO-|^PO\//.test(d) ? 'Purchase Order' : /^CL-/.test(d) ? 'Client' : /^VD-/.test(d) ? 'Vendor' : /^BD-/.test(d) ? 'Staf BD' : /^U-|@/.test(d) ? 'User' : /^R-/.test(d) ? 'Role' : /^TDR-/.test(d) ? 'Tender' : /^SPK-/.test(d) ? 'SPK/PKS' : /^RV-/.test(d) ? 'Reviewer CRM' : /^CK-/.test(d) ? 'Template checklist' : l.module === 'Pembayaran Vendor' || l.module === 'Purchase Order' ? 'Invoice Vendor' : 'Lainnya';
     }
     const all = DB.all('logs').map((l, i) => {
       const u = DB.user(l.userId);
       const r = MOCK.roles[u.role];
-      return Object.assign({}, l, { i, entity: entityOf(l), userName: u.name, roleLabel: r ? (r.short || r.label) : 'Sistem', level: r ? r.level : '—', who: !r ? 'Sistem' : u.role === 'super_admin' ? 'Super Admin' : `Admin Finance · ${r.level}`, date: Cal.dateOf(l.at), changeText: l.changes.map((c) => `${c.field}: ${c.before} → ${c.after}`).join(' | ') });
+      return Object.assign({}, l, { i, entity: entityOf(l), userName: u.name, roleLabel: r ? (r.short || r.label) : 'Sistem', level: r ? r.level : '—', who: !r ? 'Sistem' : u.role === 'super_admin' ? 'Super Admin' : r.portal === 'crm' ? `Admin CRM · ${r.jabatan}` : `Admin Finance · ${r.level}`, date: Cal.dateOf(l.at), changeText: l.changes.map((c) => `${c.field}: ${c.before} → ${c.after}`).join(' | ') });
     });
-    const MOD = { 'Akun': 'gray', 'Invoice': 'blue', 'Approval': 'blue', 'Sales Order': 'orange', 'BAST': 'green', 'Master Data': 'violet', 'User Management': 'violet', 'Role Management': 'violet', 'Purchase Order': 'teal', 'Pembayaran Vendor': 'teal', 'Piutang': 'amber' };
+    const MOD = { 'Akun': 'gray', 'Invoice': 'blue', 'Approval': 'blue', 'Sales Order': 'orange', 'BAST': 'green', 'Master Data': 'violet', 'User Management': 'violet', 'Role Management': 'violet', 'Purchase Order': 'teal', 'Pembayaran Vendor': 'teal', 'Piutang': 'amber', 'CRM · Tender': 'blue', 'CRM · SPK/PKS': 'green', 'CRM · Report': 'gray', 'Pengaturan CRM': 'violet' };
     const PILL = { gray: 'bg-slate-100 text-slate-700', blue: 'bg-blue-50 text-blue-700', orange: 'bg-orange-50 text-orange-700', green: 'bg-emerald-50 text-emerald-700', violet: 'bg-violet-50 text-violet-700', teal: 'bg-teal-50 text-teal-700', amber: 'bg-amber-50 text-amber-700' };
     const DOT = { gray: 'bg-slate-400', blue: 'bg-blue-600', orange: 'bg-orange-500', green: 'bg-emerald-500', violet: 'bg-violet-500', teal: 'bg-teal-500', amber: 'bg-amber-500' };
     const modPill = (m) => { const t = MOD[m] || 'gray'; return `<span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${PILL[t]}"><span class="h-1.5 w-1.5 rounded-full ${DOT[t]}"></span>${esc(m)}</span>`; };

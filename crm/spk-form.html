@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Register SPK/PKS · ETrama CRM</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.3 b & §3.6.2 e: register SPK/PKS yang diterima dari klien (email / fisik, lalu di-upload). -->
+  <main id="page-content" class="space-y-5">
+    <div id="draft-banner"></div>
+    <form id="f" novalidate class="space-y-5">
+      <section class="card" aria-labelledby="h1">
+        <div class="card-head"><div><h2 id="h1" class="card-title">Dokumen dari klien</h2><p class="card-sub">Setelah disimpan status menjadi <b>Review Awal</b> dan Lead departemen menerima notifikasi.</p></div><div class="text-right"><p class="text-xs text-slate-500">ID register</p><p id="reg-id" class="font-mono text-sm font-semibold text-brand-navy"></p></div></div>
+        <div class="card-body grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <fieldset class="md:col-span-2"><legend class="label">Jenis dokumen <span class="req">*</span></legend><div id="types" class="mt-1.5 inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5"></div><p id="type-hint" class="hint"></p></fieldset>
+          <div data-field class="md:col-span-2"><label class="label" for="f-no">Nomor dokumen <span class="req">*</span></label><input id="f-no" class="input font-mono" required placeholder="mis. SPK/SEN/2026/10/112"><p class="hint">Unik per jenis dokumen; tampil di header Lembar Review.</p></div>
+          <div data-field class="md:col-span-2"><label class="label" for="f-tender">Tender terkait <span class="text-xs font-normal text-slate-500">opsional</span></label><select id="f-tender" class="input"></select><p class="hint">Memilih tender yang menang mengisi client, proyek, kategori, departemen, dan nilai secara otomatis.</p></div>
+          <div data-field class="md:col-span-2"><label class="label" for="f-client">Client <span class="req">*</span></label><select id="f-client" class="input" required></select></div>
+          <div data-field class="md:col-span-2"><label class="label" for="f-project">Nama proyek <span class="req">*</span></label><input id="f-project" class="input" required placeholder="mis. PLTS Atap Gudang Karawang"></div>
+          <div data-field><label class="label" for="f-cat">Kategori proyek <span class="req">*</span></label><select id="f-cat" class="input" required></select></div>
+          <div data-field><label class="label" for="f-dept">Departemen penanggung jawab <span class="req">*</span></label><select id="f-dept" class="input" required></select></div>
+          <div data-field><label class="label" for="f-value">Nilai dokumen <span class="req">*</span></label><input id="f-value" inputmode="numeric" data-rp class="input num" required placeholder="Rp 0"><p class="hint">Dibawa ke Sales Order Finance.</p></div>
+          <div data-field><label class="label" for="f-received">Tanggal diterima dari klien <span class="req">*</span></label><input id="f-received" type="date" class="input" required></div>
+          <fieldset class="md:col-span-2"><legend class="label">Dikerjakan After Sales & Residential? <span class="req">*</span></legend>
+            <div class="mt-1.5 inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+              <label class="cursor-pointer"><input type="radio" name="as" value="Ya" class="peer sr-only"><span class="block rounded-md px-4 py-1.5 text-sm font-medium text-slate-600 peer-checked:bg-white peer-checked:text-brand-navy peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-blue">Ya</span></label>
+              <label class="cursor-pointer"><input type="radio" name="as" value="Tidak" class="peer sr-only" checked><span class="block rounded-md px-4 py-1.5 text-sm font-medium text-slate-600 peer-checked:bg-white peer-checked:text-brand-navy peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-blue">Tidak</span></label>
+            </div><p class="hint">Bila Ya, poin teknis direview Lead After Sales & Residential (menggantikan Lead Engineering & Commercial dan Lead Project).</p></fieldset>
+          <div class="md:col-span-2"><label class="label" for="f-notes">Catatan</label><textarea id="f-notes" rows="2" class="input"></textarea></div>
+          <div class="md:col-span-2" id="dz-doc"></div>
+          <div class="md:col-span-2" id="dz-ref"></div>
+        </div>
+      </section>
+      <div id="sla-box"></div>
+    </form>
+    <div class="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 backdrop-blur sm:-mx-6 lg:-mx-8">
+      <div class="mx-auto flex max-w-content flex-wrap items-center justify-end gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <a href="spk-list.html" id="cancel" class="btn btn-secondary">Batal</a><button type="button" id="save" class="btn btn-primary">Simpan & mulai review</button>
+      </div>
+    </div>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const draftId = new URLSearchParams(location.search).get('id');
+    const ctx = Layout.init({ portal: 'crm', active: 'spk-form', title: draftId ? 'Lengkapi Register SPK/PKS' : 'Register SPK/PKS', breadcrumb: ['CRM', 'SPK / PKS', draftId || 'Register'], perm: 'crmSpk' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon, formatRupiah: rp, formatDate: fd } = UI;
+      const $ = (id) => document.getElementById(id);
+      const draft = draftId ? CRM.spk(draftId) : null;
+      const user = ctx.user;
+      if (draftId && (!draft || draft.status !== 'Draft register')) {
+        document.getElementById('page-content').innerHTML = `<div class="card">${UI.emptyState({ icon: 'fileText', title: draft ? 'Register sudah dilengkapi' : 'Draft tidak ditemukan', description: draft ? 'Dokumen ini sudah masuk proses review.' : '', action: { label: draft ? 'Buka detail' : 'Kembali ke daftar', href: draft ? `spk-detail.html?id=${encodeURIComponent(draftId)}` : 'spk-list.html' } })}</div>`;
+        return;
+      }
+      const reason = CRM.can('staf', draft || { dept: CRM.deptOf(user) }, user);
+      if (reason && !(CRM.levelOf(user) === 'super')) { document.getElementById('page-content').innerHTML = `<div class="card">${UI.emptyState({ icon: 'lock', title: 'Tidak dapat meregister dokumen ini', description: reason, action: { label: 'Kembali ke daftar', href: 'spk-list.html' } })}</div>`; return; }
+      $('reg-id').textContent = draftId || DB.nextNo('SPK-{YYYY}-{####}', DB.all('spks').map((s) => s.id), MOCK.today);
+      if (draft) $('draft-banner').innerHTML = `<div class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">${icon('award', 'w-4 h-4 mt-0.5')}<p>Draft dibuat dari tender menang ${CRM.V.tenderLink(draft.tenderId)}. Client, proyek, dan nilai sudah terisi; lengkapi jenis, nomor, tanggal diterima, dan file SPK/PKS dari klien.</p></div>`;
+
+      // Opsi dropdown
+      $('types').innerHTML = CRM.DOC_TYPES.map((t) => `<label class="cursor-pointer"><input type="radio" name="type" value="${t}" class="peer sr-only" ${(draft && draft.docType ? draft.docType : 'SPK') === t ? 'checked' : ''}><span class="block rounded-md px-4 py-1.5 text-sm font-medium text-slate-600 peer-checked:bg-white peer-checked:text-brand-navy peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-brand-blue">${t}</span></label>`).join('');
+      const depts = CRM.forms.deptOptions(user);
+      $('f-dept').innerHTML = CRM.forms.opt(depts.map((d) => [d, CRM.DEPTS[d]]), draft ? draft.dept : depts[0]);
+      if (depts.length === 1) $('f-dept').disabled = true;
+      $('f-cat').innerHTML = CRM.forms.opt(CRM.PROJECT_CATEGORIES, draft ? draft.category : '', 'Pilih kategori…');
+      const clients = DB.all('clients').filter((c) => c.status === 'Aktif' || (draft && c.code === draft.clientCode));
+      $('f-client').innerHTML = CRM.forms.opt(clients.map((c) => [c.code, c.name]), draft ? draft.clientCode : '', 'Pilih client…');
+      // Tender menang yang belum punya register SPK/PKS selain draft ini.
+      const linked = new Set(DB.all('spks').filter((s) => s.id !== draftId && s.tenderId).map((s) => s.tenderId));
+      const won = CRM.visible(DB.all('tenders'), user).filter((t) => t.status === 'Menang' && (!linked.has(t.id) || (draft && draft.tenderId === t.id)));
+      $('f-tender').innerHTML = CRM.forms.opt(won.map((t) => [t.id, `${t.id} · ${t.name}`]), draft ? draft.tenderId : '', '— Tanpa tender (mis. SPK langsung dari klien) —');
+      if (draft && draft.tenderId) $('f-tender').disabled = true;
+      $('f-tender').addEventListener('change', () => {
+        const t = CRM.tender($('f-tender').value); if (!t) return;
+        const nego = CRM.last(t.negotiations);
+        $('f-client').value = t.clientCode; $('f-project').value = t.name.replace(/^(Tender|Penawaran|Proposal)\s+/i, '');
+        const cat = { 'Klien eksisting C&I': 'C&I', 'Klien eksisting non-C&I': 'non-C&I', 'O&M': 'O&M', 'RUPTL': 'RUPTL', 'Residensial': 'Residensial', 'Digital Marketing': 'Digital Marketing' }[t.category];
+        if (cat) $('f-cat').value = cat;
+        if (depts.includes(t.dept)) $('f-dept').value = t.dept;
+        $('f-value').value = rp(nego ? nego.value : t.finalPrice ? t.finalPrice.value : t.estValue || 0);
+        UI.toast('Data tender diisi otomatis. Periksa kembali sebelum menyimpan.', { type: 'info' });
+      });
+      if (draft) {
+        $('f-no').value = draft.docNo || ''; $('f-project').value = draft.project; $('f-value').value = rp(draft.value || 0);
+        $('f-received').value = draft.receivedDate || MOCK.today; $('f-notes').value = draft.notes || '';
+        document.querySelector(`[name="as"][value="${draft.afterSales ? 'Ya' : 'Tidak'}"]`).checked = true;
+      } else $('f-received').value = MOCK.today;
+      $('f-received').max = MOCK.today;
+
+      const dzDoc = UI.dropzone($('dz-doc'), { id: 'doc-in', label: 'File SPK / PKS / Kontrak Kerja', required: true, accept: ['pdf'], hint: 'PDF · maks. 10 MB · setiap revisi dari klien nanti tersimpan sebagai versi baru' });
+      const dzRef = UI.dropzone($('dz-ref'), { id: 'ref-in', label: 'Proposal acuan (opsional)', accept: ['pdf'], hint: 'PDF · pembanding untuk review awal Lead' });
+      if (draft && draft.proposalRef) dzRef.set([{ name: draft.proposalRef, size: 1.8 * 1048576 }]);
+
+      const type = () => document.querySelector('[name="type"]:checked').value;
+      function slaPreview() {
+        const key = type() === 'SPK' ? 's_awalSpk' : 's_awalPks';
+        $('type-hint').textContent = `Review awal Lead maks. H+${CRM.slaCfg(key).days} hari kerja sejak diterima${type() === 'Kontrak Kerja' ? ' (Kontrak Kerja mengikuti SLA PKS)' : ''}.`;
+        const d = $('f-received').value;
+        $('sla-box').innerHTML = d ? `<div class="flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">${icon('clock', 'w-4 h-4')}<p class="flex-1">Batas review awal: <b class="num">${fd(CRM.deadline(key, d))}</b>. Setelah itu Lead mengirim dokumen ke reviewer (H+${CRM.slaCfg('s_reviewer').days} per reviewer).</p>${CRM.slaChip(CRM.slaState(CRM.deadline(key, d)))}</div>` : '';
+      }
+      document.querySelectorAll('[name="type"]').forEach((r) => r.addEventListener('change', () => { slaPreview(); checkNo(); }));
+      $('f-received').addEventListener('change', slaPreview);
+      function checkNo() {
+        const no = $('f-no').value.trim();
+        if (no && CRM.docNoTaken(type(), no, draftId)) { UI.fieldError($('f-no'), 'Nomor dokumen sudah terdaftar'); return false; }
+        UI.fieldError($('f-no'), ''); return true;
+      }
+      $('f-no').addEventListener('blur', checkNo);
+      $('f-no').addEventListener('input', () => UI.fieldError($('f-no'), ''));
+      slaPreview();
+
+      $('save').addEventListener('click', async () => {
+        const form = $('f');
+        if (!UI.validateRequired(form)) return;
+        if (!checkNo()) { $('f-no').focus(); return; }
+        const value = UI.rpDigits($('f-value').value);
+        if (!value) { UI.fieldError($('f-value'), 'Nilai dokumen wajib lebih dari Rp 0'); $('f-value').focus(); return; }
+        if ($('f-received').value > MOCK.today) { UI.fieldError($('f-received'), 'Tanggal diterima tidak boleh setelah hari ini'); return; }
+        if (!dzDoc.files().length) { dzDoc.error('File SPK/PKS wajib di-upload.'); $('dz-doc').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+        const data = {
+          docType: type(), docNo: $('f-no').value.trim(), tenderId: $('f-tender').value, clientCode: $('f-client').value, project: $('f-project').value.trim(),
+          category: $('f-cat').value, dept: $('f-dept').value, value, receivedDate: $('f-received').value, afterSales: document.querySelector('[name="as"]:checked').value === 'Ya',
+          proposalRef: (dzRef.files()[0] || {}).name || '', notes: $('f-notes').value.trim(), file: dzDoc.files()[0].name,
+        };
+        const r = await UI.confirm({ title: `Register ${data.docType} ${data.docNo}?`, message: `${CRM.clientName(data.clientCode)} · ${rp(value)}. Status menjadi Review Awal dengan batas ${fd(CRM.deadline(data.docType === 'SPK' ? 's_awalSpk' : 's_awalPks', data.receivedDate))}; Lead ${CRM.DEPTS[data.dept]} diberi notifikasi.`, confirmText: 'Register' });
+        if (!r.confirmed) return;
+        const id = CRM.S.register(data, draftId);
+        location.href = `spk-detail.html?id=${encodeURIComponent(id)}&saved=1`;
+      });
+    }
+  </script>
+</body>
+</html>

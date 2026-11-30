@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tender · ETrama CRM</title>
+  <link rel="icon" href="../assets/img/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script src="../assets/js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="../assets/css/custom.css">
+</head>
+<body class="bg-slate-50 font-sans text-slate-900">
+  <!-- PRD CRM §3.6.2 a–d: satu pintu tender dari pendaftaran hingga hasil. Staf melihat departemennya; Lead & Super Admin semua departemen. -->
+  <main id="page-content" class="space-y-6">
+    <div id="scope"></div>
+    <div id="kpi" class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4"></div>
+    <div id="table"></div>
+  </main>
+
+  <script src="../assets/js/mock-data.js"></script>
+  <script src="../assets/js/ui.js"></script>
+  <script src="../assets/js/domain.js"></script>
+  <script src="../assets/js/crm.js"></script>
+  <script src="../assets/js/layout.js"></script>
+  <script>
+    const ctx = Layout.init({ portal: 'crm', active: 'tender-list', title: 'Tender', breadcrumb: ['CRM', 'Tender'], perm: 'crmTender' });
+    if (ctx.allowed) main();
+    function main() {
+      const { esc, icon } = UI;
+      const lv = CRM.levelOf(ctx.user);
+      const params = new URLSearchParams(location.search);
+      document.getElementById('scope').innerHTML = lv === 'staf'
+        ? `<p class="flex items-center gap-2 text-sm text-slate-600">${icon('info', 'w-4 h-4 text-slate-400')}Menampilkan tender departemen <b class="font-semibold text-slate-800">${esc(CRM.DEPTS[CRM.deptOf(ctx.user)])}</b>.</p>` : '';
+
+      const rows = () => CRM.visible(DB.all('tenders'), ctx.user).map((t) => {
+        const tasks = CRM.tenderTasks(t);
+        const r = CRM.tenderReport(t);
+        return Object.assign({}, t, {
+          clientName: CRM.clientName(t.clientCode), deptName: CRM.DEPTS[t.dept], tasks, next: tasks[0] || null, value: r.value,
+          slaLabel: r.sla.label, sla: r.sla, actorLead: tasks.some((k) => k.actor === 'Lead') ? 'Ya' : 'Tidak',
+        });
+      }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      function kpis(list) {
+        const open = list.filter((r) => !CRM.TENDER_CLOSED.includes(r.status));
+        const won = list.filter((r) => r.status === 'Menang');
+        const lead = open.filter((r) => r.tasks.some((k) => k.actor === 'Lead'));
+        const late = list.filter((r) => r.sla.label === 'Terlewat');
+        document.getElementById('kpi').innerHTML = [
+          View.kpi('Tender berjalan', open.length, `Nilai ${View.money(Calc.sum(open, (r) => r.value), { weight: 'font-medium' })}`, { href: 'crm/tender-list.html?status=aktif' }),
+          View.kpi('Menunggu catatan Lead', lead.length, 'Review, prioritas, keputusan, hasil'),
+          View.kpi('Melewati SLA', late.length, 'Langkah tertahan lewat batas', { badge: late.length ? View.delta('Perlu tindakan', 'red') : '', valueCls: late.length ? 'text-[#D02533]' : '', href: 'crm/tender-list.html?sla=Terlewat' }),
+          View.kpi('Menang', won.length, `Nilai ${View.money(Calc.sum(won, (r) => r.value), { weight: 'font-medium' })}`, { href: 'crm/tender-list.html?status=Menang' }),
+        ].join('');
+      }
+
+      const data = rows();
+      kpis(data);
+      const canCreate = !!lv;
+      const table = new UI.DataTable(document.getElementById('table'), {
+        data, pageSize: 10, searchPlaceholder: 'Cari nama tender, client, ID…', searchKeys: ['name', 'clientName', 'id', 'category'],
+        filters: [
+          { key: 'status', label: 'Status', options: CRM.TENDER_STATUS },
+          ...(lv === 'staf' ? [] : [{ key: 'deptName', label: 'Departemen', options: Object.values(CRM.DEPTS) }]),
+          { key: 'category', label: 'Kategori', options: CRM.CLIENT_CATEGORIES },
+          { key: 'slaLabel', label: 'SLA', allLabel: 'Semua status SLA', options: ['Terlewat', 'Mendekati', 'Aman', 'Selesai'] },
+        ],
+        actions: canCreate ? `<button type="button" id="add" class="btn btn-primary">${icon('plus')}Catat tender</button>` : '',
+        empty: { icon: 'target', title: 'Belum ada tender', description: 'Info tender dari email, WhatsApp, kunjungan, pameran, referral, atau digital marketing dicatat di sini.' },
+        rowClass: (r) => `cursor-pointer hover:bg-slate-50 ${r.sla.label === 'Terlewat' ? 'row-late' : ''}`,
+        columns: [
+          { key: 'name', label: 'Tender & client', sortable: true, className: '!whitespace-normal min-w-[280px]', render: (r) => `
+            <a href="tender-detail.html?id=${encodeURIComponent(r.id)}" class="row-link font-medium text-slate-900 hover:text-brand-blue">${esc(r.name)}</a>
+            <p class="text-sm text-slate-600">${esc(r.clientName)}</p>
+            <p class="mt-0.5 font-mono text-xs text-slate-400">${esc(r.id)} · ${esc(r.category)}</p>` },
+          { key: 'deptName', label: 'Departemen', sortable: true, render: (r) => CRM.V.deptChip(r.dept) },
+          { key: 'value', label: 'Nilai', align: 'right', sortable: true, render: (r) => (r.value ? View.money(r.value, { weight: 'font-medium' }) : '<span class="text-slate-400">—</span>') },
+          { key: 'status', label: 'Status', sortable: true, render: (r) => UI.badge(r.status) },
+          { key: 'next', label: 'Langkah berikutnya', className: '!whitespace-normal min-w-[260px]', render: (r) => (r.next ? CRM.V.taskRow(r.next) : `<span class="text-sm text-slate-400">${r.status === 'Menang' && r.spkRequest ? `SPK/PKS: ${CRM.V.spkLink(r.spkRequest.spkId)}` : 'Selesai — hanya dapat dilihat'}</span>`) },
+          { key: 'go', label: '', className: 'w-8', render: () => `<span class="text-slate-300">${icon('chevronRight', 'w-4 h-4')}</span>` },
+        ],
+      });
+      // Filter dari tautan dashboard (?status=…, ?sla=…, ?dept=…) — klik angka ringkasan membuka daftar terfilter.
+      const setFilter = (key, val) => { const s = document.querySelector(`#table [data-filter="${key}"]`); if (s && [...s.options].some((o) => o.value === val)) { s.value = val; s.dispatchEvent(new Event('change')); } };
+      if (params.get('status') === 'aktif') table.setData(data.filter((r) => !CRM.TENDER_CLOSED.includes(r.status)));
+      else if (params.get('status')) setFilter('status', params.get('status'));
+      if (params.get('sla')) setFilter('slaLabel', params.get('sla'));
+      if (params.get('dept')) setFilter('deptName', CRM.DEPTS[params.get('dept')]);
+
+      document.getElementById('table').addEventListener('click', (e) => {
+        if (e.target.closest('a, button, input, select')) return;
+        const link = e.target.closest('tr')?.querySelector('.row-link');
+        if (link) location.href = link.href;
+      });
+      const add = document.getElementById('add');
+      if (add) add.addEventListener('click', () => CRM.forms.tender(null, (id) => { location.href = `tender-detail.html?id=${encodeURIComponent(id)}&saved=1`; }));
+    }
+  </script>
+</body>
+</html>

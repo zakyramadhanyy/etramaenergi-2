@@ -216,6 +216,8 @@
         ['Lokasi instalasi', esc(so.location)],
         ['Sumber ToP', so.topSource === 'Manual' ? 'Input manual Staf Finance' : `<span class="inline-flex items-center gap-2">${aiChip}dikonfirmasi Staf Finance</span>`],
       ];
+      // SO dari Kotak Masuk SPK/PKS: tautan ke register CRM (Finance hanya melihat Lembar Review & dokumen final).
+      if (so.spkId && DB.all('spks').some((x) => x.id === so.spkId)) info.splice(1, 0, ['Sumber', `<span class="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-1.5 text-xs font-[700] text-emerald-700">CRM</span> SPK/PKS disahkan · <a class="font-medium text-brand-blue hover:underline" href="${Layout.url(`finance/spk-inbox.html?id=${encodeURIComponent(so.spkId)}`)}">lihat di Kotak Masuk</a>`]);
       const steps = [
         { done: true, title: `${so.docType === 'Kontrak Kerja' ? 'Kontrak' : so.docType} disetujui klien`, sub: `${fd(so.approvedDate)} · ${esc(client.pic)}` },
         { done: true, title: 'Diterima dari Staf BD', sub: `${fd(so.receivedDate)} · ${esc(bd.name)}${lateWd > Cal.slaDays('kirimDokumen') ? ' · <span class="font-[700] text-amber-700">terlambat</span>' : ''}` },
