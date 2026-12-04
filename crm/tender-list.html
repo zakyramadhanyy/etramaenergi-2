@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="../assets/css/custom.css">
 </head>
 <body class="bg-slate-50 font-sans text-slate-900">
-  <!-- PRD CRM §3.6.2 a–d: satu pintu tender dari pendaftaran hingga hasil. Staf melihat departemennya; Lead & Super Admin semua departemen. -->
+  <!-- PRD CRM §3.6.2 a–d: satu pintu tender dari detail & prioritas hingga hasil. Cakupan lihat per departemen: CRM.viewDepts (Staf Sales melihat Sales + Marketing; Staf Marketing hanya Marketing — revisi R1). -->
   <main id="page-content" class="space-y-6">
     <div id="scope"></div>
     <div id="kpi" class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4"></div>
@@ -32,8 +32,7 @@
       const { esc, icon } = UI;
       const lv = CRM.levelOf(ctx.user);
       const params = new URLSearchParams(location.search);
-      document.getElementById('scope').innerHTML = lv === 'staf'
-        ? `<p class="flex items-center gap-2 text-sm text-slate-600">${icon('info', 'w-4 h-4 text-slate-400')}Menampilkan tender departemen <b class="font-semibold text-slate-800">${esc(CRM.DEPTS[CRM.deptOf(ctx.user)])}</b>.</p>` : '';
+      document.getElementById('scope').innerHTML = CRM.V.scopeNote(ctx.user, 'tender');
 
       const rows = () => CRM.visible(DB.all('tenders'), ctx.user).map((t) => {
         const tasks = CRM.tenderTasks(t);
@@ -51,7 +50,7 @@
         const late = list.filter((r) => r.sla.label === 'Terlewat');
         document.getElementById('kpi').innerHTML = [
           View.kpi('Tender berjalan', open.length, `Nilai ${View.money(Calc.sum(open, (r) => r.value), { weight: 'font-medium' })}`, { href: 'crm/tender-list.html?status=aktif' }),
-          View.kpi('Menunggu catatan Lead', lead.length, 'Review, prioritas, keputusan, hasil'),
+          View.kpi('Menunggu catatan Lead', lead.length, 'Keputusan Direksi, harga final, hasil'),
           View.kpi('Melewati SLA', late.length, 'Langkah tertahan lewat batas', { badge: late.length ? View.delta('Perlu tindakan', 'red') : '', valueCls: late.length ? 'text-[#D02533]' : '', href: 'crm/tender-list.html?sla=Terlewat' }),
           View.kpi('Menang', won.length, `Nilai ${View.money(Calc.sum(won, (r) => r.value), { weight: 'font-medium' })}`, { href: 'crm/tender-list.html?status=Menang' }),
         ].join('');
@@ -64,7 +63,7 @@
         data, pageSize: 10, searchPlaceholder: 'Cari nama tender, client, ID…', searchKeys: ['name', 'clientName', 'id', 'category'],
         filters: [
           { key: 'status', label: 'Status', options: CRM.TENDER_STATUS },
-          ...(lv === 'staf' ? [] : [{ key: 'deptName', label: 'Departemen', options: Object.values(CRM.DEPTS) }]),
+          ...(!CRM.multiDept(ctx.user) ? [] : [{ key: 'deptName', label: 'Departemen', options: Object.values(CRM.DEPTS) }]),
           { key: 'category', label: 'Kategori', options: CRM.CLIENT_CATEGORIES },
           { key: 'slaLabel', label: 'SLA', allLabel: 'Semua status SLA', options: ['Terlewat', 'Mendekati', 'Aman', 'Selesai'] },
         ],

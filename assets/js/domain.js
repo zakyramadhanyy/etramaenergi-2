@@ -14,7 +14,7 @@
   /* =====================================================================
    * DB
    * ===================================================================== */
-  const PREFIX = 'etrama.db.v5.'; // v5: CRM Module 1.0 (tender, SPK/PKS, user & role CRM)
+  const PREFIX = 'etrama.db.v8.'; // v8: alur voice note CRM 04/12/2026 (skor prioritas, tanpa checklist pendaftaran, Verifikasi, evaluasi harga, SPK tanpa review awal/Direksi)
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const cache = {};
   const DB = {

@@ -44,7 +44,7 @@
     // Jenis entitas diturunkan dari pola nomor dokumen.
     function entityOf(l) {
       const d = String(l.docNo || '');
-      return /^SO\//.test(d) ? 'Sales Order' : /^INV\//.test(d) ? 'Invoice' : /^BAST|^BA/.test(d) ? 'BAST' : /^PO-|^PO\//.test(d) ? 'Purchase Order' : /^CL-/.test(d) ? 'Client' : /^VD-/.test(d) ? 'Vendor' : /^BD-/.test(d) ? 'Staf BD' : /^U-|@/.test(d) ? 'User' : /^R-/.test(d) ? 'Role' : /^TDR-/.test(d) ? 'Tender' : /^SPK-/.test(d) ? 'SPK/PKS' : /^RV-/.test(d) ? 'Reviewer CRM' : /^CK-/.test(d) ? 'Template checklist' : l.module === 'Pembayaran Vendor' || l.module === 'Purchase Order' ? 'Invoice Vendor' : 'Lainnya';
+      return /^SO\//.test(d) ? 'Sales Order' : /^INV\//.test(d) ? 'Invoice' : /^BAST|^BA/.test(d) ? 'BAST' : /^PO-|^PO\//.test(d) ? 'Purchase Order' : /^CL-/.test(d) ? 'Client' : /^VD-/.test(d) ? 'Vendor' : /^BD-/.test(d) ? 'Staf BD' : /^U-|@/.test(d) ? 'User' : /^R-/.test(d) ? 'Role' : /^TDR-/.test(d) ? 'Tender' : /^REG-|^SPK-/.test(d) ? 'SPK/PKS' : /^RV-/.test(d) ? 'Reviewer CRM' : /^CK-/.test(d) ? 'Template checklist' : l.module === 'Pembayaran Vendor' || l.module === 'Purchase Order' ? 'Invoice Vendor' : 'Lainnya';
     }
     const all = DB.all('logs').map((l, i) => {
       const u = DB.user(l.userId);

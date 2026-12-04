@@ -137,7 +137,7 @@
         ],
       },
     ],
-    // CRM Module 1.0 (PRD CRM §3.1). Site survey, proposal, klarifikasi & negosiasi ada di dalam detail tender.
+    // CRM Module 1.0 (PRD CRM §3.1). Jadwal tender (termasuk tanggal site survey), proposal, verifikasi & negosiasi ada di dalam detail tender.
     crm: [
       { section: 'Utama', items: [{ id: 'dashboard', label: 'Monitoring', icon: 'dashboard', perm: 'crmMonitor', href: 'crm/dashboard.html' }] },
       {
@@ -340,7 +340,6 @@
     eskalasi: { ic: 'arrowUp', cls: 'bg-orange-50 text-orange-700', label: 'Eskalasi' },
     // CRM (PRD CRM §3.6.2 g) + serah terima SPK/PKS ke Finance
     tender: { ic: 'target', cls: 'bg-blue-50 text-blue-700', label: 'Tender' },
-    survey: { ic: 'mapPin', cls: 'bg-sky-50 text-sky-700', label: 'Site survey' },
     deadline: { ic: 'clock', cls: 'bg-amber-50 text-amber-700', label: 'Mendekati batas' },
     spk: { ic: 'fileText', cls: 'bg-emerald-50 text-emerald-700', label: 'SPK/PKS' },
     serah: { ic: 'handshake', cls: 'bg-emerald-50 text-emerald-700', label: 'Serah terima' },

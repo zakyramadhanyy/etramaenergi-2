@@ -22,9 +22,40 @@
   const ASPECTS = ['Teknis', 'Administratif', 'Komersial', 'Legalitas', 'Lainnya'];
   const DOC_TYPES = ['SPK', 'PKS', 'Kontrak Kerja'];
   const REVIEWER_TITLES = ['Lead Engineering & Commercial', 'Lead Project', 'Lead Finance & Accounting', 'Lead After Sales & Residential', 'Lead departemen lain'];
-  const TENDER_STATUS = ['Pendaftaran', 'Menunggu Keputusan', 'Terdaftar', 'Penyusunan Proposal', 'Proposal Terkirim', 'Klarifikasi', 'Negosiasi', 'Menang', 'Tidak Ikut', 'Tidak Lolos', 'Tidak Menang'];
+  // Alur tender mengikuti voice note klien 04/12/2026: info → detail + jadwal → skor prioritas → rapat Direksi → proposal → verifikasi → negosiasi → hasil.
+  const TENDER_STATUS = ['Input Detail', 'Menunggu Keputusan', 'Ikut Tender', 'Penyusunan Proposal', 'Proposal Terkirim', 'Verifikasi', 'Negosiasi', 'Menang', 'Tidak Ikut', 'Tidak Lolos', 'Tidak Menang'];
   const TENDER_CLOSED = ['Menang', 'Tidak Ikut', 'Tidak Lolos', 'Tidak Menang'];
-  const SPK_STATUS = ['Review Awal', 'Review Reviewer', 'Konfirmasi ke Klien', 'Negosiasi', 'Menunggu Persetujuan Direksi', 'Menunggu Tanda Tangan', 'Disahkan', 'SO Dibuat', 'Dibatalkan'];
+  /*
+   * R3 — Penilaian prioritas tender (skor otomatis dari detail tender).
+   * ASUMSI: kriteria, bobot, dan ambang di bawah adalah CONTOH untuk prototipe; menunggu konfirmasi klien.
+   * Kriteria `auto` terisi dari data tender (nilai estimasi & kategori klien); sisanya dipilih Staf.
+   */
+  const PRIORITY_CRITERIA = [
+    { key: 'nilai', label: 'Nilai proyek (estimasi)', weight: 30, auto: true, options: [['Rp 2 M ke atas', 100], ['Rp 1 M – < Rp 2 M', 70], ['Di bawah Rp 1 M / belum diketahui', 40]] },
+    { key: 'kategori', label: 'Kategori klien', weight: 20, auto: true, options: [['Klien eksisting C&I', 100], ['Klien eksisting non-C&I / RUPTL', 80], ['O&M', 60], ['Klien baru', 50], ['Residensial / Digital Marketing', 40]] },
+    { key: 'peluang', label: 'Peluang menang', weight: 25, options: [['Tinggi — spesifikasi sesuai, pesaing sedikit', 100], ['Sedang', 60], ['Rendah — banyak pesaing / spesifikasi kurang cocok', 30]] },
+    { key: 'kesiapan', label: 'Kesiapan tim & dokumen', weight: 15, options: [['Siap', 100], ['Perlu persiapan', 60], ['Belum siap', 20]] },
+    { key: 'lokasi', label: 'Lokasi proyek', weight: 10, options: [['Dalam area operasional', 100], ['Luar area, masih Jawa–Bali', 60], ['Luar Jawa–Bali', 30]] },
+  ];
+  const PRIORITY_LEVELS = [['Tinggi', 75], ['Sedang', 50], ['Rendah', 0]];
+  /** Jawaban otomatis dari data tender (indeks opsi). */
+  function priorityAuto(t) {
+    const v = Number(t.estValue) || 0;
+    const nilai = v >= 2e9 ? 0 : v >= 1e9 ? 1 : 2;
+    const c = t.category || '';
+    const kategori = c === 'Klien eksisting C&I' ? 0 : c === 'Klien eksisting non-C&I' || c === 'RUPTL' ? 1 : c === 'O&M' ? 2 : c === 'Klien baru' ? 3 : 4;
+    return { nilai, kategori };
+  }
+  /** answers: { key: indeksOpsi } → { score, level, rows } */
+  function priorityScore(answers) {
+    const rows = PRIORITY_CRITERIA.map((c) => { const i = answers[c.key]; const o = i == null || i === '' ? null : c.options[Number(i)]; return { c, opt: o, pts: o ? Math.round((o[1] * c.weight) / 100) : 0 }; });
+    const score = rows.reduce((a, r) => a + r.pts, 0);
+    const complete = rows.every((r) => r.opt);
+    const level = (PRIORITY_LEVELS.find(([, min]) => score >= min) || ['Rendah'])[0];
+    return { score, level, rows, complete };
+  }
+  // Alur SPK/PKS (voice note R10): review reviewer → Lembar Review → semua poin sesuai → klien kirim SPK terbaru → Disahkan → Finance.
+  const SPK_STATUS = ['Review Reviewer', 'Konfirmasi ke Klien', 'Negosiasi', 'Menunggu SPK Final', 'Disahkan', 'SO Dibuat', 'Dibatalkan'];
   const SPK_LOCKED = ['Disahkan', 'SO Dibuat', 'Dibatalkan'];
 
   /* =====================================================================
@@ -101,12 +132,24 @@
   const deptOf = (u) => (u ? u.dept || (MOCK.roles[u.role] || {}).dept || '' : '');
   const leadRole = (dept) => (dept === 'MS' ? 'crm_lead_mkt' : 'crm_lead_sta');
   const stafRole = (dept) => (dept === 'MS' ? 'crm_staf_mkt' : 'crm_admin_tender');
-  /** Staf melihat departemennya sendiri; Lead & Super Admin melihat semua departemen. */
-  function canView(rec, u) {
-    const lv = levelOf(u || curUser());
-    if (lv === 'super' || lv === 'lead') return true;
-    return lv === 'staf' && rec.dept === deptOf(u || curUser());
+  /*
+   * Cakupan lihat per departemen — feedback klien 04/12/2026 (crm/REVISI-CRM-2026-12-04.md, R1), mengubah PRD §3.4 d:
+   * Sales (klien eksisting) melihat data Sales & Marketing; Marketing (klien baru) hanya datanya sendiri.
+   * ASUMSI: berlaku untuk level Staf; Lead & Super Admin tetap melihat semua departemen (menunggu konfirmasi klien, pertanyaan no. 5).
+   * Melihat ≠ mengubah: aksi tetap milik departemen pemilik data (lihat can()).
+   */
+  const STAF_VIEW_SCOPE = { STA: ['STA', 'MS'], MS: ['MS'] };
+  /** Daftar departemen yang datanya boleh dilihat user. */
+  function viewDepts(u) {
+    const user = u || curUser();
+    const lv = levelOf(user);
+    if (lv === 'super' || lv === 'lead') return Object.keys(DEPTS);
+    if (lv === 'staf') return STAF_VIEW_SCOPE[deptOf(user)] || [deptOf(user)];
+    return [];
   }
+  /** true bila user melihat lebih dari satu departemen (filter Departemen ditampilkan). */
+  const multiDept = (u) => viewDepts(u).length > 1;
+  function canView(rec, u) { return !!rec && viewDepts(u).includes(rec.dept); }
   const visible = (list, u) => list.filter((r) => canView(r, u));
   const tenderLocked = (t) => TENDER_CLOSED.includes(t.status) && !(t.status === 'Menang' && !t.spkRequest);
   const spkLocked = (s) => SPK_LOCKED.includes(s.status);
@@ -145,18 +188,16 @@
    * Tender — turunan
    * ===================================================================== */
   const last = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
-  /** Batas penyerahan dokumen pendaftaran: H+3 sejak checklist dibuat, dibatasi batas pendaftaran klien. */
-  const regItemDue = (t) => (t.regChecklist ? minDate(deadline('t_serah', t.regChecklist.createdAt), t.regDeadline) : '');
   /** Batas dokumen proposal: administratif/legal/teknis H-1, komersial 3 jam sebelum batas pengiriman. */
   function propItemDue(t, it) {
     if (!t.proposalDeadline) return '';
     return it.group === 'Komersial' ? deadline('p_komersial', t.proposalDeadline) : deadline('p_serah', t.proposalDeadline);
   }
   function checklistSummary(t, stage) {
-    const cl = stage === 'Proposal' ? t.propChecklist : t.regChecklist;
+    const cl = t.propChecklist; // R4: checklist pendaftaran dihapus — checklist hanya untuk dokumen proposal (TOR/RFP)
     if (!cl) return null;
     const its = cl.items;
-    const dueOf = (it) => (stage === 'Proposal' ? propItemDue(t, it) : regItemDue(t));
+    const dueOf = (it) => propItemDue(t, it);
     const overdue = its.filter((it) => it.status !== 'Diterima' && slaState(dueOf(it)).overdue);
     const req = its.filter((it) => it.required);
     const lastRec = its.filter((it) => it.receivedDate).map((it) => it.receivedDate).sort().pop() || '';
@@ -166,7 +207,6 @@
       overdue: overdue.length, lastReceived: lastRec, dueOf,
     };
   }
-  const regReviewOk = (t) => { const r = last(t.regReview); return r && r.result === 'Lengkap'; };
   const propReviewOk = (t) => { const r = last(t.propReview); return r && r.result === 'Lengkap'; };
 
   /** Daftar langkah tertunda tender: { key, label, actor, deadline, state, tab, who } */
@@ -175,25 +215,9 @@
     const lead = leadName(t.dept);
     const add = (key, label, actor, dl, tab) => out.push({ key, label, actor, who: actor === 'Lead' ? lead : actor === 'Staf' ? userName(t.createdBy) : actor, deadline: dl, state: slaState(dl), tab });
     if (tenderLocked(t)) return out;
-    const reg = checklistSummary(t, 'Pendaftaran');
-    if (t.status === 'Pendaftaran') {
-      if (!reg) add('t_checklist', 'Buat checklist dokumen pendaftaran', 'Staf', minDate(Cal.addWorkdays(deadline('t_koordinasi', t.infoDate), slaCfg('t_checklist').days), t.regDeadline), 'daftar');
-      else if (!reg.complete) add('t_serah', `Menunggu dokumen pendaftaran (${reg.requiredReceived}/${reg.required} wajib diterima)`, 'Departemen terkait', regItemDue(t), 'daftar');
-      else {
-        const rv = last(t.regReview);
-        if (!rv || rv.result !== 'Lengkap') add('t_cek', 'Review kelengkapan dokumen pendaftaran', 'Lead', deadline('t_cek', reg.lastReceived), 'daftar');
-      }
-    }
-    if (t.status === 'Menunggu Keputusan') {
-      const rv = last(t.regReview);
-      if (!t.priority) add('t_prioritas', 'Pemetaan prioritas pengajuan tender', 'Lead', deadline('t_prioritas', rv && rv.at), 'daftar');
-      else if (!t.decision) add('t_keputusan', 'Catat keputusan Direksi ikut tender', 'Lead', deadline('t_keputusan', t.priority.meetingDate), 'daftar');
-      else if (t.decision.choice === 'Ikut' && !t.confirmation) add('t_konfirmasi', 'Konfirmasi keikutsertaan ke klien', 'Staf', minDate(deadline('t_konfirmasi', t.decision.date), t.regDeadline), 'daftar');
-    }
-    (t.surveys || []).forEach((sv) => {
-      if (sv.team && sv.team.readyDate && !sv.team.regDate) add('t_surveyor', `Daftarkan tim surveyor ke klien (survey ${formatDate(sv.date)})`, 'Lead', deadline('t_surveyor', sv.team.readyDate), 'survey');
-    });
-    if (t.status === 'Terdaftar' && !t.propChecklist) add('p_checklist', t.proposalDeadline ? 'Buat checklist dokumen proposal dari TOR/RFP' : 'Menunggu TOR/RFP untuk checklist proposal', 'Staf', '', 'proposal');
+    if (t.status === 'Input Detail') add('t_prioritas', t.priority ? 'Lengkapi penilaian prioritas' : 'Lengkapi detail tender & penilaian prioritas', 'Staf', deadline('t_prioritas', t.infoDate), 'daftar');
+    if (t.status === 'Menunggu Keputusan' && !t.decision) add('t_keputusan', 'Catat keputusan rapat Direksi (ikut / tidak ikut)', 'Lead', deadline('t_keputusan', t.priority && t.priority.at), 'daftar');
+    if (t.status === 'Ikut Tender' && !t.propChecklist) add('p_checklist', t.proposalDeadline ? 'Buat checklist dokumen proposal dari TOR/RFP' : 'Menunggu TOR/RFP untuk checklist proposal', 'Staf', '', 'proposal');
     if (t.status === 'Penyusunan Proposal') {
       const ps = checklistSummary(t, 'Proposal');
       if (ps && !ps.complete) {
@@ -203,24 +227,23 @@
       else if (ps) add('p_kirim', 'Kirim proposal ke klien', 'Staf', t.proposalDeadline, 'proposal');
     }
     if (t.status === 'Proposal Terkirim') add('p_hasil', 'Catat hasil submission proposal', 'Lead', '', 'proposal');
-    if (t.status === 'Klarifikasi' || t.status === 'Negosiasi') {
+    if (t.status === 'Verifikasi' || t.status === 'Negosiasi') {
       (t.meetings || []).filter((m) => !m.notulenSent).forEach((m) => add('k_notulen', `Kirim notulen meeting ${formatDate(m.date)} ke peserta & Direksi`, 'Lead', deadline('k_notulen', m.date), 'klarifikasi'));
-      if (!t.finalSubmission) {
-        if (!t.finalPrice) add('k_harga', 'Catat harga final (keputusan Direksi)', 'Lead', '', 'klarifikasi');
-        else if (!t.revisionReview || t.revisionReview.result !== 'Lengkap') add('k_review', 'Review kelengkapan revisi proposal', 'Lead', '', 'klarifikasi');
-        else add('k_final', 'Ajukan proposal final ke klien', 'Lead', t.finalDeadline ? deadline('k_final', t.finalDeadline) : '', 'klarifikasi');
-      } else add('k_hasil', 'Catat negosiasi / hasil tender', 'Lead', '', 'klarifikasi');
     }
-    if (t.status === 'Menang' && !t.spkRequest) add('k_spk', 'Minta penerbitan SPK/PKS ke klien', 'Lead', '', 'klarifikasi');
+    if (t.status === 'Verifikasi') {
+      if (!t.finalPrice) add('k_harga', 'Catat harga final (keputusan Direksi)', 'Lead', '', 'klarifikasi');
+      else add('k_evaluasi', 'Catat hasil evaluasi harga dari klien (lolos / tidak)', 'Lead', '', 'klarifikasi');
+    }
+    if (t.status === 'Negosiasi') add('k_hasil', 'Catat negosiasi & hasil tender (menang / tidak)', 'Lead', '', 'klarifikasi');
     return out;
   }
   function leadName(dept) {
     const u = DB.all('users').find((x) => x.role === leadRole(dept) && x.status === 'Aktif');
     return u ? u.name : `Lead ${DEPT_SHORT[dept]}`;
   }
-  const PHASES_T = ['Pendaftaran', 'Keputusan', 'Terdaftar', 'Proposal', 'Klarifikasi & negosiasi', 'Hasil'];
+  const PHASES_T = ['Detail & prioritas', 'Keputusan Direksi', 'Proposal', 'Verifikasi', 'Negosiasi', 'Hasil'];
   function tenderPhase(t) {
-    const map = { 'Pendaftaran': 0, 'Menunggu Keputusan': 1, 'Tidak Ikut': 1, 'Terdaftar': 2, 'Penyusunan Proposal': 3, 'Proposal Terkirim': 3, 'Tidak Lolos': 3, 'Klarifikasi': 4, 'Negosiasi': 4, 'Menang': 5, 'Tidak Menang': 5 };
+    const map = { 'Input Detail': 0, 'Menunggu Keputusan': 1, 'Tidak Ikut': 1, 'Ikut Tender': 2, 'Penyusunan Proposal': 2, 'Proposal Terkirim': 2, 'Tidak Lolos': t.priceResult ? 3 : 2, 'Verifikasi': 3, 'Negosiasi': 4, 'Menang': 5, 'Tidak Menang': 5 };
     return { steps: PHASES_T, idx: map[t.status], failed: ['Tidak Ikut', 'Tidak Lolos', 'Tidak Menang'].includes(t.status), done: t.status === 'Menang' };
   }
 
@@ -229,12 +252,11 @@
    * ===================================================================== */
   const round = (s) => last(s.rounds);
   const version = (s) => last(s.files) || { v: 0 };
-  const awalKey = (s) => (s.docType === 'SPK' ? 's_awalSpk' : 's_awalPks'); // Kontrak Kerja mengikuti PKS (asumsi PRD §3.3 b)
   const roundPoints = (r) => (r ? r.reviewers.flatMap((x) => x.points.map((p) => Object.assign({ reviewer: x }, p))) : []);
   const roundComplete = (r) => !!r && r.reviewers.length > 0 && r.reviewers.every((x) => x.receivedDate);
   const roundMismatch = (r) => roundPoints(r).filter((p) => p.result === 'Tidak sesuai');
-  /** Siap diajukan ke Direksi: rekap ada, scan TTD ada, dan semua poin Sesuai atau keputusan "Lanjut". */
-  function readyForDirector(s) {
+  /** Siap minta SPK terbaru ke klien: rekap ada, scan Lembar Review bertanda tangan ada, dan semua poin Sesuai atau keputusan "Lanjut". */
+  function readyForFinal(s) {
     const r = round(s);
     if (!r || !r.recapAt || r.submittedAt) return false;
     const ok = !roundMismatch(r).length || (r.decision && r.decision.choice === 'Lanjut');
@@ -257,17 +279,13 @@
     const add = (key, label, actor, dl, tab, who) => out.push({ key, label, actor, who: who || (actor === 'Lead' ? lead : actor === 'Staf' ? userName(s.createdBy) : actor), deadline: dl, state: slaState(dl), tab });
     const r = round(s);
     switch (s.status) {
-      case 'Draft register': add('s_draft', 'Lengkapi register SPK/PKS dari klien', 'Staf', '', 'proses'); break;
-      case 'Review Awal':
-        if (!s.initialReview) add(awalKey(s), `Review awal ${s.docType} (kesesuaian dengan proposal)`, 'Lead', deadline(awalKey(s), s.receivedDate), 'proses');
-        else add('s_kirim', 'Kirim dokumen ke reviewer', 'Lead', deadline(awalKey(s), s.receivedDate), 'proses');
-        break;
+      case 'Draft register': add('s_draft', 'Input SPK/PKS dari klien ke register', 'Staf', '', 'proses'); break;
       case 'Review Reviewer':
-        if (!r || !r.reviewers.length) add('s_kirim', `Kirim versi ${version(s).v} ke reviewer`, 'Lead', '', 'proses');
+        if (!r || !r.reviewers.length) add('s_kirim', `Kirim versi ${version(s).v} ke reviewer`, 'Lead', s.rounds.length <= 1 ? deadline('s_kirim', s.receivedDate) : '', 'proses');
         else if (!roundComplete(r)) r.reviewers.filter((x) => !x.receivedDate).forEach((x) => add('s_reviewer', `Review ${x.title}`, 'Lead reviewer', deadline('s_reviewer', x.sentDate), 'proses', x.name));
         else if (!r.recapAt) add('s_rekap', 'Input hasil & rekap Lembar Review', 'Staf', '', 'lembar');
         else if (!r.scan) add('s_scan', 'Upload Lembar Review bertanda tangan', 'Staf', '', 'lembar');
-        else add('s_ajukan', 'Ajukan ke Direksi', 'Staf', '', 'proses');
+        else add('s_minta', 'Serahkan hasil Lembar Review & minta SPK terbaru ke klien', 'Staf', '', 'proses');
         break;
       case 'Konfirmasi ke Klien':
         if (!r.clientConfirm) add('s_konfirmasi', 'Konfirmasi ketidaksesuaian ke klien', 'Lead', deadline('s_konfirmasi', r.recapAt), 'proses');
@@ -278,10 +296,9 @@
         else if (r.renego.result === 'Klien setuju') add('s_revisi', 'Upload SPK/PKS revisi dari klien', 'Staf', '', 'proses');
         else if (!r.decision) add('s_putus', 'Catat keputusan lanjut / batal (koordinasi Direksi)', 'Lead', '', 'proses');
         else if (!r.scan) add('s_scan', 'Upload Lembar Review bertanda tangan', 'Staf', '', 'lembar');
-        else add('s_ajukan', 'Ajukan ke Direksi', 'Staf', '', 'proses');
+        else add('s_minta', 'Serahkan hasil Lembar Review & minta SPK terbaru ke klien', 'Staf', '', 'proses');
         break;
-      case 'Menunggu Persetujuan Direksi': add('s_direksi', 'Catat persetujuan penandatanganan Direksi', 'Lead', '', 'proses'); break;
-      case 'Menunggu Tanda Tangan': add('s_final', 'Upload dokumen final bertanda tangan kedua pihak', 'Staf', '', 'proses'); break;
+      case 'Menunggu SPK Final': add('s_final', 'Upload SPK/PKS terbaru dari klien (final bertanda tangan)', 'Staf', '', 'proses'); break;
       case 'Disahkan':
         if (!s.handover) add('s_serah', 'Catat serah terima ke Lead terkait', 'Lead', deadline('s_serah', s.final.signedDate), 'serah');
         add('s_so', 'Buat Sales Order dari Kotak Masuk SPK/PKS', 'Finance', '', 'serah', 'Staf Finance');
@@ -290,9 +307,9 @@
     }
     return out;
   }
-  const PHASES_S = ['Review awal', 'Review reviewer', 'Konfirmasi / negosiasi', 'Persetujuan Direksi', 'Tanda tangan', 'Disahkan', 'SO dibuat'];
+  const PHASES_S = ['Review reviewer', 'Konfirmasi / negosiasi', 'SPK terbaru dari klien', 'Disahkan', 'SO dibuat'];
   function spkPhase(s) {
-    const map = { 'Draft register': 0, 'Review Awal': 0, 'Review Reviewer': 1, 'Konfirmasi ke Klien': 2, 'Negosiasi': 2, 'Menunggu Persetujuan Direksi': 3, 'Menunggu Tanda Tangan': 4, 'Disahkan': 5, 'SO Dibuat': 6, 'Dibatalkan': 2 };
+    const map = { 'Draft register': 0, 'Review Reviewer': 0, 'Konfirmasi ke Klien': 1, 'Negosiasi': 1, 'Menunggu SPK Final': 2, 'Disahkan': 3, 'SO Dibuat': 4, 'Dibatalkan': 1 };
     return { steps: PHASES_S, idx: map[s.status], failed: s.status === 'Dibatalkan', done: s.status === 'SO Dibuat' };
   }
   /** Status SLA ringkas untuk daftar & report: Terlewat / Mendekati / Aman / Selesai. */
@@ -333,27 +350,26 @@
       const u = curUser();
       const id = nextId('tenders', 'TDR-{YYYY}-{####}');
       const t = Object.assign({
-        id, status: 'Pendaftaran', createdBy: u.id, createdAt: nowIso(), torFiles: [], regDeadline: '', proposalDeadline: '', finalDeadline: '', estValue: null,
-        regChecklist: null, regReview: [], priority: null, decision: null, confirmation: null, surveys: [], propChecklist: null, propReview: [], submission: null, submissionResult: null,
-        meetings: [], proposalVersions: [], finalPrice: null, revisionReview: null, finalSubmission: null, negotiations: [], outcome: null, spkRequest: null,
+        id, status: 'Input Detail', createdBy: u.id, createdAt: nowIso(), torFiles: [], proposalDeadline: '', estValue: null,
+        priority: null, decision: null, surveyDate: '', noSurvey: false, aanwijzingDate: '', propChecklist: null, propReview: [], submission: null, submissionResult: null,
+        meetings: [], proposalVersions: [], finalPrice: null, priceResult: null, negotiations: [], outcome: null, spkRequest: null,
         history: [{ at: nowIso(), by: u.id, action: 'Mencatat info tender', note: '' }],
       }, data);
       DB.insert('tenders', t, true);
-      DB.log({ action: 'Mencatat info tender', docNo: id, module: 'CRM · Tender', changes: statusChange('—', 'Pendaftaran') });
-      notify([leadRole(t.dept)], `Tender baru: koordinasi dokumen pendaftaran (H+${slaCfg('t_koordinasi').days})`, id, `crm/tender-detail.html?id=${id}`, 'tender');
+      DB.log({ action: 'Mencatat info tender', docNo: id, module: 'CRM · Tender', changes: statusChange('—', 'Input Detail') });
+      notify([leadRole(t.dept)], 'Tender baru dicatat · Staf melengkapi detail & penilaian prioritas', id, `crm/tender-detail.html?id=${id}`, 'tender');
       return t;
     },
     update(id, data, changes) { return record('tenders', id, 'Mengubah info tender', '', changes, (t) => Object.assign(t, data)); },
-    setDeadlines(id, data, changes, note) { return record('tenders', id, 'Menyesuaikan batas waktu klien', note, changes, (t) => Object.assign(t, data)); },
+    setDeadlines(id, data, changes, note) { return record('tenders', id, 'Mengubah jadwal tender', note, changes, (t) => Object.assign(t, data)); },
     addTor(id, files) { return record('tenders', id, 'Upload file TOR/RFP', files.join(', '), [], (t) => { t.torFiles = (t.torFiles || []).concat(files); }); },
     createChecklist(id, stage, rows) {
       const key = stage === 'Proposal' ? 'propChecklist' : 'regChecklist';
       const u = curUser();
       const t = record('tenders', id, `Membuat checklist dokumen ${stage === 'Proposal' ? 'proposal' : 'pendaftaran'}`, `${rows.length} dokumen`, [], (x) => {
         x[key] = { createdAt: nowIso(), by: u.id, items: rows.map((r, i) => Object.assign({ id: r.id || `CU-${i + 1}`, status: 'Belum Diterima', receivedDate: '', file: '', by: '' }, r)) };
-        if (stage === 'Proposal' && x.status === 'Terdaftar') x.status = 'Penyusunan Proposal';
+        if (stage === 'Proposal' && x.status === 'Ikut Tender') x.status = 'Penyusunan Proposal';
       });
-      if (stage !== 'Proposal') notify([leadRole(t.dept)], `Checklist pendaftaran dibuat · batas penyerahan dokumen ${formatDate(regItemDue(t))}`, id, `crm/tender-detail.html?id=${id}`, 'tender');
       return t;
     },
     addItem(id, stage, row) {
@@ -387,47 +403,26 @@
       const key = stage === 'Proposal' ? 'propChecklist' : 'regChecklist';
       return record('tenders', id, 'Membatalkan status dokumen diterima', '', [], (t) => { const it = t[key].items.find((i) => i.id === itemId); Object.assign(it, { status: 'Belum Diterima', receivedDate: '', file: '', by: '' }); });
     },
-    regReview(id, result, note) {
+    /** R3: Staf mengisi penilaian → skor & level prioritas dihitung otomatis → menunggu keputusan rapat Direksi. */
+    priority(id, data) {
       const u = curUser();
       const before = tender(id).status;
-      const t = record('tenders', id, `Review kelengkapan: ${result}`, note, result === 'Lengkap' ? statusChange(before, 'Menunggu Keputusan') : [], (x) => {
-        x.regReview.push({ result, note, at: nowIso(), by: u.id });
-        if (result === 'Lengkap') x.status = 'Menunggu Keputusan';
-      });
-      if (result === 'Kurang') notify([stafRole(t.dept)], 'Dokumen pendaftaran dinyatakan Kurang oleh Lead', id, `crm/tender-detail.html?id=${id}`, 'tender');
+      const to = before === 'Input Detail' ? 'Menunggu Keputusan' : before;
+      const t = record('tenders', id, `Menghitung prioritas tender: ${data.level} (skor ${data.score})`, data.note, to !== before ? statusChange(before, to) : [], (x) => { x.priority = Object.assign({ at: nowIso(), by: u.id }, data); x.status = to; });
+      notify([leadRole(t.dept)], `Prioritas ${data.level} (skor ${data.score}) · catat keputusan rapat Direksi`, id, `crm/tender-detail.html?id=${id}`, 'tender');
       return t;
     },
-    priority(id, data) { const u = curUser(); return record('tenders', id, `Mencatat pemetaan prioritas: ${data.level}`, data.note, [], (t) => { t.priority = Object.assign({ at: nowIso(), by: u.id }, data); }); },
     decision(id, data) {
       const u = curUser();
       const before = tender(id).status;
-      const t = record('tenders', id, `Mencatat keputusan Direksi: ${data.choice === 'Ikut' ? 'Ikut tender' : 'Tidak ikut'}`, data.note, data.choice === 'Tidak ikut' ? statusChange(before, 'Tidak Ikut') : [], (x) => {
+      const to = data.choice === 'Ikut' ? 'Ikut Tender' : 'Tidak Ikut';
+      const t = record('tenders', id, `Mencatat keputusan rapat Direksi: ${data.choice === 'Ikut' ? 'Ikut tender' : 'Tidak ikut'}`, data.note, statusChange(before, to), (x) => {
         x.decision = Object.assign({ at: nowIso(), by: u.id }, data);
-        if (data.choice === 'Tidak ikut') x.status = 'Tidak Ikut';
+        x.status = to;
       });
-      if (data.choice === 'Ikut') notify([stafRole(t.dept)], `Keputusan Ikut tender · konfirmasi keikutsertaan ke klien (H+${slaCfg('t_konfirmasi').days})`, id, `crm/tender-detail.html?id=${id}`, 'tender');
+      if (data.choice === 'Ikut') notify([stafRole(t.dept)], 'Direksi memutuskan ikut tender · catat site survey (bila ada) & buat checklist dari TOR/RFP', id, `crm/tender-detail.html?id=${id}&tab=proposal`, 'tender');
       return t;
     },
-    confirm(id, data) {
-      const u = curUser();
-      return record('tenders', id, 'Mencatat konfirmasi keikutsertaan ke klien', data.channel, statusChange(tender(id).status, 'Terdaftar'), (t) => { t.confirmation = Object.assign({ at: nowIso(), by: u.id }, data); t.status = 'Terdaftar'; });
-    },
-    addSurvey(id, data) {
-      const u = curUser();
-      const svId = seq('SV-', DB.all('tenders').map((x) => x.surveys || []));
-      const t = record('tenders', id, 'Mencatat undangan site survey', `Survey ${formatDate(data.date)} · ${data.location}`, [], (x) => { x.surveys.push(Object.assign({ id: svId, team: null, report: '', at: nowIso(), by: u.id }, data)); });
-      notify([leadRole(t.dept)], 'Undangan site survey baru: koordinasikan dengan Engineering & Commercial', id, `crm/tender-detail.html?id=${id}&tab=survey`, 'survey');
-      return t;
-    },
-    surveyTeam(id, svId, data) {
-      const u = curUser();
-      const action = data.regDate ? 'Mencatat pendaftaran tim surveyor ke klien' : 'Mencatat kesiapan tim surveyor';
-      return record('tenders', id, action, `${data.members.length} surveyor${data.regDate ? ` · didaftarkan ${formatDate(data.regDate)}` : ''}`, [], (t) => {
-        const sv = t.surveys.find((x) => x.id === svId);
-        sv.team = Object.assign({ at: nowIso(), by: u.id }, data);
-      });
-    },
-    surveyReport(id, svId, file) { return record('tenders', id, 'Upload report site survey', file, [], (t) => { t.surveys.find((x) => x.id === svId).report = file; }); },
     propReview(id, result, note) {
       const u = curUser();
       const t = record('tenders', id, `Review kelengkapan proposal: ${result}`, note, [], (x) => { x.propReview.push({ result, note, at: nowIso(), by: u.id }); });
@@ -446,8 +441,8 @@
     },
     submissionResult(id, data) {
       const u = curUser();
-      const to = data.result === 'Lolos' ? 'Klarifikasi' : 'Tidak Lolos';
-      return record('tenders', id, `Mencatat hasil submission: ${data.result === 'Lolos' ? 'Lolos tahap berikutnya' : 'Tidak lolos'}`, data.note, statusChange(tender(id).status, to), (t) => { t.submissionResult = Object.assign({ at: nowIso(), by: u.id }, data); t.status = to; });
+      const to = data.result === 'Lolos' ? 'Verifikasi' : 'Tidak Lolos';
+      return record('tenders', id, `Mencatat hasil submission: ${data.result === 'Lolos' ? 'Lulus — lanjut tahap Verifikasi' : 'Tidak lulus'}`, data.note, statusChange(tender(id).status, to), (t) => { t.submissionResult = Object.assign({ at: nowIso(), by: u.id }, data); t.status = to; });
     },
     addMeeting(id, data) {
       const u = curUser();
@@ -461,7 +456,6 @@
       const u = curUser();
       return record('tenders', id, `Upload revisi proposal (versi ${(tender(id).proposalVersions.length || 0) + 1})`, `${data.kind} · ${data.file}`, [], (t) => {
         t.proposalVersions.push(Object.assign({ v: t.proposalVersions.length + 1, at: nowIso(), by: u.id }, data));
-        t.revisionReview = null;
       });
     },
     finalPrice(id, value) {
@@ -469,13 +463,13 @@
       const before = tender(id).finalPrice;
       return record('tenders', id, 'Mencatat harga final', rp(value), [{ field: 'Harga final', before: before ? rp(before.value) : '—', after: rp(value) }], (t) => { t.finalPrice = { value, at: nowIso(), by: u.id }; });
     },
-    revisionReview(id, result, note) { const u = curUser(); return record('tenders', id, `Review kelengkapan revisi: ${result}`, note, [], (t) => { t.revisionReview = { result, note, at: nowIso(), by: u.id }; }); },
-    finalSubmission(id, data) {
+    /** R8: setelah harga final, klien mengumumkan hasil evaluasi harga. Tidak lolos → tender ditutup; lolos → Negosiasi. */
+    priceResult(id, data) {
       const u = curUser();
-      const t0 = tender(id);
-      const dl = t0.finalDeadline ? deadline('k_final', t0.finalDeadline) : '';
-      const late = dl ? toMs(data.at) > toMs(dl) : false;
-      return record('tenders', id, 'Mencatat pengajuan proposal final', `${late ? 'Melewati batas 3 jam sebelum akhir pengumpulan' : 'Tepat waktu'}${data.note ? ' · ' + data.note : ''}`, [], (t) => { t.finalSubmission = Object.assign({ late, by: u.id, recAt: nowIso() }, data); });
+      const to = data.result === 'Lolos' ? 'Negosiasi' : 'Tidak Lolos';
+      const t = record('tenders', id, `Mencatat hasil evaluasi harga: ${data.result === 'Lolos' ? 'Lolos — lanjut negosiasi' : 'Tidak lolos'}`, data.note, statusChange(tender(id).status, to), (x) => { x.priceResult = Object.assign({ at: nowIso(), by: u.id }, data); x.status = to; });
+      notify([stafRole(t.dept)], data.result === 'Lolos' ? 'Harga final lolos evaluasi klien · tahap Negosiasi' : 'Harga final tidak lolos evaluasi klien · tender ditutup', id, `crm/tender-detail.html?id=${id}&tab=klarifikasi`, 'tender');
+      return t;
     },
     addNegotiation(id, data) {
       const u = curUser();
@@ -486,25 +480,28 @@
     outcome(id, data) {
       const u = curUser();
       const to = data.result === 'Menang' ? 'Menang' : 'Tidak Menang';
-      return record('tenders', id, `Mencatat hasil tender: ${data.result}`, data.note, statusChange(tender(id).status, to), (t) => { t.outcome = Object.assign({ at: nowIso(), by: u.id }, data); t.status = to; });
+      const t = record('tenders', id, `Mencatat hasil tender: ${data.result}`, data.note, statusChange(tender(id).status, to), (x) => { x.outcome = Object.assign({ at: nowIso(), by: u.id }, data); x.status = to; });
+      // Menang → draft register SPK/PKS dibuat otomatis; Staf menginput SPK dari klien saat diterima.
+      if (to === 'Menang') T.requestSpk(id, data.date);
+      return tender(id) || t;
     },
     /** Menang → catat tanggal permintaan SPK/PKS ke klien + buat draft register (client, proyek, nilai terisi). */
     requestSpk(id, date) {
       const u = curUser();
       const t0 = tender(id);
-      const spkId = nextId('spks', 'SPK-{YYYY}-{####}');
+      const spkId = nextId('spks', 'REG-{YYYY}-{####}');
       const lastNego = last(t0.negotiations);
       const value = lastNego ? lastNego.value : t0.finalPrice ? t0.finalPrice.value : t0.estValue || 0;
       const catMap = { 'Klien eksisting C&I': 'C&I', 'Klien eksisting non-C&I': 'non-C&I', 'Klien baru': '', 'O&M': 'O&M', 'RUPTL': 'RUPTL', 'Residensial': 'Residensial', 'Digital Marketing': 'Digital Marketing' };
       DB.insert('spks', {
         id: spkId, docType: '', docNo: '', tenderId: id, clientCode: t0.clientCode, project: t0.name.replace(/^(Tender|Penawaran|Proposal)\s+/i, ''), category: catMap[t0.category] || '', dept: t0.dept, value,
         receivedDate: '', status: 'Draft register', createdBy: u.id, createdAt: nowIso(), afterSales: t0.category === 'O&M' || t0.category === 'Residensial', proposalRef: (last(t0.proposalVersions) || {}).file || '', notes: '',
-        files: [], initialReview: null, rounds: [], directorApproval: null, final: null, handover: null, financeOpened: [], soNo: '', soAt: '',
+        files: [], rounds: [], final: null, handover: null, financeOpened: [], soNo: '', soAt: '',
         history: [{ at: nowIso(), by: u.id, action: `Draft register dibuat dari tender ${id}`, note: `Client, proyek, dan nilai ${rp(value)} terisi otomatis` }],
       }, true);
       DB.log({ action: 'Membuat draft register SPK/PKS', docNo: spkId, module: 'CRM · SPK/PKS', reason: `Dari tender ${id}` });
-      record('tenders', id, 'Meminta penerbitan SPK/PKS ke klien', `Draft register ${spkId} dibuat`, [], (t) => { t.spkRequest = { date, at: nowIso(), by: u.id, spkId }; });
-      notify([stafRole(t0.dept)], 'Tender menang · lengkapi register SPK/PKS saat dokumen diterima dari klien', spkId, `crm/spk-form.html?id=${spkId}`, 'spk');
+      record('tenders', id, 'Draft register SPK/PKS dibuat · menunggu SPK dari klien', `Draft register ${spkId}`, [], (t) => { t.spkRequest = { date, at: nowIso(), by: u.id, spkId }; });
+      notify([stafRole(t0.dept)], 'Tender menang · input SPK/PKS dari klien ke register saat dokumen diterima', `Draft register ${spkId}`, `crm/spk-form.html?id=${spkId}`, 'spk');
       return spkId;
     },
   };
@@ -517,20 +514,20 @@
   const S = {
     register(data, draftId) {
       const u = curUser();
-      const id = draftId || nextId('spks', 'SPK-{YYYY}-{####}');
-      const base = { files: [{ v: 1, name: data.file, note: data.fileNote || 'Diterima dari klien', at: nowIso(), by: u.id }], status: 'Review Awal', initialReview: null, rounds: [], directorApproval: null, final: null, handover: null, financeOpened: [], soNo: '', soAt: '' };
+      const id = draftId || nextId('spks', 'REG-{YYYY}-{####}');
+      const base = { files: [{ v: 1, name: data.file, note: data.fileNote || 'Diterima dari klien', at: nowIso(), by: u.id }], status: 'Review Reviewer', rounds: [], final: null, handover: null, financeOpened: [], soNo: '', soAt: '' };
       const fields = Object.assign({}, data); delete fields.file; delete fields.fileNote;
+      const note = `Status Review Reviewer · kirim ke reviewer paling lambat ${formatDate(deadline('s_kirim', fields.receivedDate))}`;
       if (draftId) {
-        record('spks', id, 'Register SPK/PKS', `Status Review Awal · batas review awal ${formatDate(deadline(awalKey(fields), fields.receivedDate))}`, statusChange('Draft register', 'Review Awal'), (s) => Object.assign(s, fields, base));
+        record('spks', id, 'Input SPK/PKS dari klien', note, statusChange('Draft register', 'Review Reviewer'), (s) => Object.assign(s, fields, base));
       } else {
-        DB.insert('spks', Object.assign({ id, createdBy: u.id, createdAt: nowIso(), tenderId: '', afterSales: false, proposalRef: '', notes: '', history: [{ at: nowIso(), by: u.id, action: 'Register SPK/PKS', note: `Status Review Awal · batas review awal ${formatDate(deadline(awalKey(fields), fields.receivedDate))}` }] }, fields, base), true);
-        DB.log({ action: 'Register SPK/PKS', docNo: id, module: 'CRM · SPK/PKS', reason: `${fields.docType} ${fields.docNo}`, changes: statusChange('—', 'Review Awal') });
+        DB.insert('spks', Object.assign({ id, createdBy: u.id, createdAt: nowIso(), tenderId: '', afterSales: false, proposalRef: '', notes: '', history: [{ at: nowIso(), by: u.id, action: 'Input SPK/PKS dari klien', note }] }, fields, base), true);
+        DB.log({ action: 'Input SPK/PKS dari klien', docNo: id, module: 'CRM · SPK/PKS', reason: `${fields.docType} ${fields.docNo}`, changes: statusChange('—', 'Review Reviewer') });
       }
-      notify([leadRole(fields.dept)], `${fields.docType} baru perlu review awal (H+${slaCfg(awalKey(fields)).days})`, fields.docNo, `crm/spk-detail.html?id=${id}`, 'spk');
+      notify([leadRole(fields.dept)], `${fields.docType} dari klien diterima · kirim ke reviewer (H+${slaCfg('s_kirim').days})`, fields.docNo, `crm/spk-detail.html?id=${id}`, 'spk');
       return id;
     },
     updateInfo(id, data, changes) { return record('spks', id, 'Mengubah data register', '', changes, (s) => Object.assign(s, data)); },
-    initialReview(id, result, note) { const u = curUser(); return record('spks', id, `Review awal: ${result}`, note, [], (s) => { s.initialReview = { result, note, at: nowIso(), by: u.id }; }); },
     /** list: [{ reviewerId, sentDate }] — poin default di-snapshot saat dikirim (perubahan setting hanya untuk dokumen baru). */
     sendToReviewers(id, list) {
       const s0 = spk(id);
@@ -604,20 +601,18 @@
       notify([leadRole(s.dept)], `Versi ${v} diterima · kirim ulang ke reviewer`, s.docNo, `crm/spk-detail.html?id=${id}`, 'spk');
       return s;
     },
-    submitDirector(id) {
-      const s0 = spk(id);
-      const s = record('spks', id, 'Mengajukan ke Direksi', 'Lembar Review bertanda tangan terlampir', statusChange(s0.status, 'Menunggu Persetujuan Direksi'), (x) => { round(x).submittedAt = nowIso(); x.status = 'Menunggu Persetujuan Direksi'; });
-      notify([leadRole(s.dept)], 'Siap diajukan ke Direksi · catat persetujuan penandatanganan', s.docNo, `crm/spk-detail.html?id=${id}`, 'spk');
-      return s;
-    },
-    directorApproval(id, data) {
+    /** Semua poin sesuai (atau keputusan Lanjut) + Lembar Review bertanda tangan → hasil diserahkan ke klien, klien diminta mengirim SPK terbaru. */
+    requestFinal(id, data) {
       const u = curUser();
-      return record('spks', id, 'Mencatat persetujuan Direksi', `${formatDate(data.date)}${data.note ? ' · ' + data.note : ''}`, statusChange(spk(id).status, 'Menunggu Tanda Tangan'), (s) => { s.directorApproval = Object.assign({ at: nowIso(), by: u.id }, data); s.status = 'Menunggu Tanda Tangan'; });
+      const s0 = spk(id);
+      const s = record('spks', id, 'Menyerahkan hasil Lembar Review & meminta SPK terbaru ke klien', `${formatDate(data.date)} via ${data.channel}${data.note ? ' · ' + data.note : ''}`, statusChange(s0.status, 'Menunggu SPK Final'), (x) => { round(x).submittedAt = nowIso(); round(x).finalRequest = Object.assign({ at: nowIso(), by: u.id }, data); x.status = 'Menunggu SPK Final'; });
+      notify([leadRole(s.dept)], 'Hasil Lembar Review diserahkan ke klien · menunggu SPK terbaru', s.docNo, `crm/spk-detail.html?id=${id}`, 'spk');
+      return s;
     },
     /** Dokumen final → Disahkan, diarsipkan (terkunci), notifikasi Finance & Lead (serah terima H+1). */
     uploadFinal(id, data) {
       const u = curUser();
-      const s = record('spks', id, 'Upload dokumen final bertanda tangan', `Ditandatangani ${formatDate(data.signedDate)} · status Disahkan, diarsipkan`, statusChange(spk(id).status, 'Disahkan'), (x) => {
+      const s = record('spks', id, 'Upload SPK/PKS terbaru dari klien', `Diterima ${formatDate(data.signedDate)} · status Disahkan, diarsipkan`, statusChange(spk(id).status, 'Disahkan'), (x) => {
         x.final = Object.assign({ at: nowIso(), by: u.id }, data);
         x.status = 'Disahkan';
       });
@@ -689,11 +684,10 @@
   const wd = (a, b) => (a && b ? Math.max(0, Cal.workdaysBetween(Cal.dateOf(a), Cal.dateOf(b))) : null);
   function tenderReport(t) {
     const tasks = tenderTasks(t);
-    const regOk = (t.regReview || []).find((r) => r.result === 'Lengkap');
     const stages = [
-      ['Info diterima', t.infoDate], ['Checklist pendaftaran', t.regChecklist && t.regChecklist.createdAt], ['Kelengkapan lengkap', regOk && regOk.at],
-      ['Keputusan Direksi', t.decision && t.decision.date], ['Terdaftar', t.confirmation && t.confirmation.date], ['Proposal terkirim', t.submission && t.submission.at],
-      ['Hasil submission', t.submissionResult && t.submissionResult.date], ['Proposal final', t.finalSubmission && t.finalSubmission.at], ['Hasil tender', t.outcome && t.outcome.date],
+      ['Info diterima', t.infoDate], ['Prioritas dihitung', t.priority && t.priority.at], ['Keputusan Direksi', t.decision && t.decision.date],
+      ['Proposal terkirim', t.submission && t.submission.at], ['Hasil submission', t.submissionResult && t.submissionResult.date], ['Harga final', t.finalPrice && t.finalPrice.at],
+      ['Evaluasi harga', t.priceResult && t.priceResult.date], ['Hasil tender', t.outcome && t.outcome.date],
     ].map(([label, at]) => ({ label, at: at ? Cal.dateOf(at) : '' }));
     stages.forEach((s, i) => { const prev = stages.slice(0, i).reverse().find((x) => x.at); s.days = s.at && prev ? wd(prev.at, s.at) : null; });
     const endAt = [...stages].reverse().find((x) => x.at);
@@ -705,9 +699,9 @@
     const r1 = s.rounds[0];
     const lastR = round(s);
     const stages = [
-      ['Diterima dari klien', s.receivedDate], ['Review awal', s.initialReview && s.initialReview.at], ['Kirim ke reviewer', r1 && r1.reviewers[0] && r1.reviewers[0].sentDate],
+      ['Diterima dari klien', s.receivedDate], ['Kirim ke reviewer', r1 && r1.reviewers[0] && r1.reviewers[0].sentDate],
       ['Rekap Lembar Review', lastR && lastR.recapAt], ['Konfirmasi klien', (s.rounds.find((r) => r.clientConfirm) || {}).clientConfirm && s.rounds.find((r) => r.clientConfirm).clientConfirm.date],
-      ['Persetujuan Direksi', s.directorApproval && s.directorApproval.date], ['Ditandatangani', s.final && s.final.signedDate], ['Serah terima', s.handover && s.handover.at], ['Sales Order', s.soAt],
+      ['Minta SPK terbaru', (s.rounds.find((r) => r.submittedAt) || {}).submittedAt], ['SPK terbaru diterima', s.final && s.final.signedDate], ['Serah terima', s.handover && s.handover.at], ['Sales Order', s.soAt],
     ].map(([label, at]) => ({ label, at: at ? Cal.dateOf(at) : '' }));
     stages.forEach((x, i) => { const prev = stages.slice(0, i).reverse().find((y) => y.at); x.days = x.at && prev ? wd(prev.at, x.at) : null; });
     const endAt = [...stages].reverse().find((x) => x.at);
@@ -719,7 +713,9 @@
    * ===================================================================== */
   const V = {
     tenderLink: (id, label) => View.docLink(`crm/tender-detail.html?id=${encodeURIComponent(id)}`, label || id),
-    spkLink: (id, label) => View.docLink(`crm/spk-detail.html?id=${encodeURIComponent(id)}`, label || id),
+    // R9 (revisi 04/12/2026): SPK/PKS adalah dokumen klien — label utama = nomor dokumen klien; ID internal hanya "ID register".
+    spkLink: (id, label) => { const s = DB.all('spks').find((x) => x.id === id); return View.docLink(`crm/spk-detail.html?id=${encodeURIComponent(id)}`, label || (s && s.docNo) || `Draft register ${id}`); },
+    regId: (id) => `<span class="text-xs text-slate-500">ID register <span class="font-mono">${esc(id)}</span></span>`,
     deptChip: (d) => `<span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${d === 'MS' ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'}"><span class="h-1.5 w-1.5 rounded-full ${d === 'MS' ? 'bg-violet-500' : 'bg-sky-500'}"></span>${esc(DEPT_SHORT[d] || d)}</span>`,
     /** Stepper fase (selesai hijau, aktif biru, gagal merah). */
     phases(p) {
@@ -745,6 +741,46 @@
       return `<nav class="flex gap-1 overflow-x-auto border-b border-slate-200" aria-label="Pengaturan CRM">${tabs.map(([k, l, h]) => `<a href="${Layout.url(h)}${k === 'user' ? '' : q}" class="-mb-px inline-flex shrink-0 items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${k === active ? 'border-brand-blue text-brand-blue' : 'border-transparent text-slate-500 hover:text-slate-800'}" ${k === active ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
     },
     readOnlyNote: () => `<div class="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-100 px-4 py-3 text-sm text-slate-700">${UI.icon('lock', 'w-4 h-4 mt-0.5')}<p>Mode lihat. Pengaturan CRM dikelola Super Admin (PRD CRM §3.4 d: Lead — Lihat).</p></div>`,
+    /** Keterangan cakupan data di atas daftar untuk Staf (R1). noun: 'tender' | 'SPK/PKS'. */
+    /** R2/R5 (revisi 04/12/2026): jadwal tender — submission deadline, site survey (opsional), aanwijzing. */
+    scheduleItems(t) {
+      return [
+        { key: 'proposalDeadline', label: 'Submission deadline', icon: 'send', value: t.proposalDeadline ? fmtDeadline(t.proposalDeadline) : '', empty: 'Belum diisi · menunggu TOR/RFP', chip: t.proposalDeadline ? slaChip(slaState(t.proposalDeadline, t.submission && t.submission.at)) : '' },
+        { key: 'surveyDate', label: 'Site survey', icon: 'mapPin', value: t.noSurvey ? '' : t.surveyDate ? formatDate(t.surveyDate) : '', empty: t.noSurvey ? 'Tidak ada site survey' : 'Belum diisi', chip: '' },
+        { key: 'aanwijzingDate', label: 'Aanwijzing', icon: 'users', value: t.aanwijzingDate ? formatDate(t.aanwijzingDate) : '', empty: 'Belum diisi', chip: '' },
+      ];
+    },
+    schedule(t) {
+      const past = (d) => d && d < MOCK.today;
+      return `<div class="grid gap-3 sm:grid-cols-3">${V.scheduleItems(t).map((it) => {
+        const done = it.key !== 'proposalDeadline' && it.value && past(t[it.key]);
+        return `<div class="rounded-xl border ${it.value ? 'border-slate-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50/60'} px-4 py-3">
+          <p class="flex items-center gap-1.5 text-xs font-medium text-slate-500">${UI.icon(it.icon, 'w-3.5 h-3.5')}${it.label}</p>
+          <p class="mt-1 flex flex-wrap items-center gap-2 text-sm font-semibold num ${it.value ? 'text-slate-900' : 'font-normal text-slate-500'}">${it.value || esc(it.empty)}${it.chip}${done ? '<span class="text-xs font-normal text-slate-500">· sudah lewat</span>' : ''}</p></div>`;
+      }).join('')}</div>`;
+    },
+    scopeNote(u, noun) {
+      if (levelOf(u) !== 'staf') return '';
+      const own = deptOf(u);
+      const others = viewDepts(u).filter((d) => d !== own);
+      const text = others.length
+        ? `Menampilkan ${noun} <b class="font-semibold text-slate-800">${esc(DEPTS[own])}</b> dan <b class="font-semibold text-slate-800">${others.map((d) => esc(DEPTS[d])).join(', ')}</b>. Data ${others.map((d) => esc(DEPT_SHORT[d])).join(', ')} hanya dapat dilihat; aksinya dicatat tim departemen tersebut.`
+        : `Menampilkan ${noun} departemen <b class="font-semibold text-slate-800">${esc(DEPTS[own])}</b>.`;
+      return `<p class="flex items-start gap-2 text-sm text-slate-600">${UI.icon('info', 'w-4 h-4 mt-0.5 shrink-0 text-slate-400')}<span>${text}</span></p>`;
+    },
+    /** Banner di detail dokumen milik departemen lain (Staf Sales, Lead): mode lihat. */
+    otherDeptNote(rec, u) {
+      const user = u || curUser();
+      const lv = levelOf(user);
+      if (!rec || lv === 'super' || !lv || rec.dept === deptOf(user)) return '';
+      return `<div class="flex items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900">${UI.icon('eye', 'w-4 h-4 mt-0.5 shrink-0')}<p><b>Mode lihat.</b> Dokumen ini milik departemen ${esc(DEPTS[rec.dept])}. Input dan pencatatan dilakukan tim departemen tersebut.</p></div>`;
+    },
+    /** Pesan saat dokumen di luar cakupan lihat user. */
+    noAccessText(u) {
+      const user = u || curUser();
+      const scope = viewDepts(user);
+      return scope.length ? `Akun ${esc(DEPT_SHORT[deptOf(user)] || '')} hanya dapat melihat dokumen ${scope.map((d) => esc(DEPTS[d])).join(' dan ')}.` : 'Hanya user CRM yang dapat melihat dokumen ini.';
+    },
     taskRow(task) {
       return `<div class="flex flex-wrap items-center gap-x-3 gap-y-1"><span class="text-sm font-medium text-slate-900">${esc(task.label)}</span>${task.deadline ? slaChip(task.state) : ''}</div><p class="mt-0.5 text-xs text-slate-500">${esc(task.actor)}${task.who && task.who !== task.actor ? ` · ${esc(task.who)}` : ''}${task.deadline ? ` · batas ${fmtDeadline(task.deadline)}` : ''}</p>`;
     },
@@ -774,33 +810,35 @@
         <div data-field><label class="label" for="tf-cat">Kategori klien <span class="req">*</span></label><select id="tf-cat" class="input" required>${opt(CLIENT_CATEGORIES, t.category, 'Pilih kategori…')}</select></div>
         <div data-field><label class="label" for="tf-dept">Departemen penanggung jawab <span class="req">*</span></label><select id="tf-dept" class="input" required ${depts.length === 1 ? 'disabled' : ''}>${opt(depts.map((d) => [d, DEPTS[d]]), t.dept || depts[0])}</select><p class="hint">Menentukan Lead penerima notifikasi dan staf yang bertugas.</p></div>
         <div data-field><label class="label" for="tf-src">Sumber informasi <span class="req">*</span></label><select id="tf-src" class="input" required>${opt(SOURCES, t.source, 'Pilih sumber…')}</select></div>
-        <div data-field><label class="label" for="tf-info">Tanggal info diterima <span class="req">*</span></label><input id="tf-info" type="date" class="input" required max="${MOCK.today}" value="${esc(t.infoDate || MOCK.today)}"><p class="hint">Dasar perhitungan SLA pendaftaran.</p></div>
-        <div><label class="label" for="tf-reg">Batas pendaftaran klien <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="tf-reg" type="date" class="input" value="${esc(t.regDeadline || '')}"><p class="hint">Bila lebih cepat dari SLA, batas klien yang dipakai.</p></div>
-        <div><label class="label" for="tf-prop">Batas pengiriman proposal <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="tf-prop" type="datetime-local" class="input" value="${esc(dtLocal(t.proposalDeadline))}"><p class="hint">Diisi saat TOR/RFP diterima (WIB).</p></div>
-        <div class="sm:col-span-2"><label class="label" for="tf-val">Nilai perkiraan <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="tf-val" inputmode="numeric" data-rp class="input num" value="${t.estValue ? rp(t.estValue) : ''}" placeholder="Rp 0"></div>
+        <div data-field><label class="label" for="tf-info">Tanggal info diterima <span class="req">*</span></label><input id="tf-info" type="date" class="input" required max="${MOCK.today}" value="${esc(t.infoDate || MOCK.today)}"><p class="hint">Dasar SLA pengisian penilaian prioritas.</p></div>
+        <div><label class="label" for="tf-val">Nilai perkiraan <span class="text-xs font-normal text-slate-500">opsional</span></label><input id="tf-val" inputmode="numeric" data-rp class="input num" value="${t.estValue ? rp(t.estValue) : ''}" placeholder="Rp 0"><p class="hint">Dipakai untuk skor prioritas otomatis.</p></div>
+        <fieldset class="sm:col-span-2 rounded-xl border border-slate-200 p-4">
+          <legend class="px-1 text-sm font-semibold text-slate-900">Jadwal tender</legend>
+          <p class="text-xs text-slate-500">Semua opsional. Isi yang sudah diketahui; sisanya bisa dilengkapi belakangan lewat <b>Ubah jadwal</b> di detail tender.</p>
+          <div class="mt-3 grid gap-4 sm:grid-cols-3">
+            <div><label class="label" for="tf-prop">Submission deadline</label><input id="tf-prop" type="datetime-local" class="input" value="${esc(dtLocal(t.proposalDeadline))}"><p class="hint">Batas pengiriman proposal (WIB).</p></div>
+            <div><label class="label" for="tf-survey">Tanggal site survey</label><input id="tf-survey" type="date" class="input" value="${esc(t.surveyDate || '')}" ${t.noSurvey ? 'disabled' : ''}><label class="mt-2 flex items-center gap-2 text-xs text-slate-600"><input id="tf-nosurvey" type="checkbox" class="rounded border-slate-300 text-brand-blue" ${t.noSurvey ? 'checked' : ''}>Tidak ada site survey</label></div>
+            <div><label class="label" for="tf-aan">Tanggal aanwijzing</label><input id="tf-aan" type="date" class="input" value="${esc(t.aanwijzingDate || '')}"></div>
+          </div>
+        </fieldset>
         ${existing ? '' : '<div class="sm:col-span-2" id="tf-tor"></div>'}
         <div id="tf-sla" class="sm:col-span-2"></div>
       </div>`,
       onOpen(w) {
         if (!existing) dzTor = UI.dropzone(w.querySelector('#tf-tor'), { id: 'tor-file', label: 'File TOR / RFP (opsional, dapat ditambah setelah tender dibuat)', multiple: true, accept: ['pdf'], hint: 'PDF · maks. 10 MB per file' });
-        const info = w.querySelector('#tf-info'); const reg = w.querySelector('#tf-reg');
-        const draw = () => {
-          if (existing || !info.value) { w.querySelector('#tf-sla').innerHTML = ''; return; }
-          const k = deadline('t_koordinasi', info.value); const c = minDate(Cal.addWorkdays(k, slaCfg('t_checklist').days), reg.value); const sd = minDate(Cal.addWorkdays(c, slaCfg('t_serah').days), reg.value);
-          w.querySelector('#tf-sla').innerHTML = `<div class="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900"><p class="font-medium">Batas waktu yang dihitung otomatis (hari kerja)</p><ul class="mt-1.5 grid gap-1 sm:grid-cols-3 num"><li>Koordinasi Lead: <b>${formatDate(k)}</b></li><li>Checklist dibuat: <b>${formatDate(c)}</b></li><li>Penyerahan dokumen: <b>${formatDate(sd)}</b></li></ul>${reg.value ? '<p class="mt-1 text-xs">Dibatasi batas pendaftaran klien.</p>' : ''}</div>`;
-        };
-        info.addEventListener('change', draw); reg.addEventListener('change', draw); draw();
+        if (!existing) w.querySelector('#tf-sla').innerHTML = `<div class="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">${UI.icon('info', 'w-4 h-4 mt-0.5 shrink-0')}<p>Setelah disimpan, lengkapi <b>penilaian prioritas</b> di detail tender (maks. H+${slaCfg('t_prioritas').days} hari kerja sejak info diterima). Skor dihitung otomatis lalu dibawa ke rapat Direksi untuk keputusan ikut / tidak ikut.</p></div>`;
+        const ns = w.querySelector('#tf-nosurvey'); const sd = w.querySelector('#tf-survey');
+        ns.addEventListener('change', () => { sd.disabled = ns.checked; if (ns.checked) sd.value = ''; });
       },
       onSubmit(form) {
         if (!UI.validateRequired(form)) return false;
         const g = (id) => form.querySelector(id).value.trim();
         const info = g('#tf-info');
         if (info > MOCK.today) { UI.fieldError(form.querySelector('#tf-info'), 'Tanggal info tidak boleh setelah hari ini'); return false; }
-        if (g('#tf-reg') && g('#tf-reg') < info) { UI.fieldError(form.querySelector('#tf-reg'), 'Batas pendaftaran tidak boleh sebelum tanggal info diterima'); return false; }
-        const data = { name: g('#tf-name'), clientCode: g('#tf-client'), category: g('#tf-cat'), dept: form.querySelector('#tf-dept').value, source: g('#tf-src'), infoDate: info, regDeadline: g('#tf-reg'), proposalDeadline: fromLocal(g('#tf-prop')), estValue: UI.rpDigits(g('#tf-val')) || null };
+        const data = { name: g('#tf-name'), clientCode: g('#tf-client'), category: g('#tf-cat'), dept: form.querySelector('#tf-dept').value, source: g('#tf-src'), infoDate: info, proposalDeadline: fromLocal(g('#tf-prop')), surveyDate: g('#tf-survey'), noSurvey: form.querySelector('#tf-nosurvey').checked, aanwijzingDate: g('#tf-aan'), estValue: UI.rpDigits(g('#tf-val')) || null };
         if (existing) {
-          const labels = { name: 'Nama tender', clientCode: 'Client', category: 'Kategori klien', dept: 'Departemen', source: 'Sumber informasi', infoDate: 'Tanggal info diterima', regDeadline: 'Batas pendaftaran', proposalDeadline: 'Batas pengiriman proposal', estValue: 'Nilai perkiraan' };
-          const show = (k, v) => (k === 'clientCode' ? clientName(v) : k === 'dept' ? DEPTS[v] : k === 'estValue' ? (v ? rp(v) : '—') : k.endsWith('Date') || k === 'regDeadline' ? (v ? formatDate(v) : '—') : k === 'proposalDeadline' ? fmtDeadline(v) : v || '—');
+          const labels = { name: 'Nama tender', clientCode: 'Client', category: 'Kategori klien', dept: 'Departemen', source: 'Sumber informasi', infoDate: 'Tanggal info diterima', proposalDeadline: 'Submission deadline', surveyDate: 'Tanggal site survey', noSurvey: 'Site survey', aanwijzingDate: 'Tanggal aanwijzing', estValue: 'Nilai perkiraan' };
+          const show = (k, v) => (k === 'clientCode' ? clientName(v) : k === 'dept' ? DEPTS[v] : k === 'estValue' ? (v ? rp(v) : '—') : k === 'noSurvey' ? (v ? 'Tidak ada' : 'Ada') : k.endsWith('Date') ? (v ? formatDate(v) : '—') : k === 'proposalDeadline' ? fmtDeadline(v) : v || '—');
           const changes = Object.keys(data).filter((k) => String(t[k] || '') !== String(data[k] || '')).map((k) => ({ field: labels[k], before: show(k, t[k]), after: show(k, data[k]) }));
           if (!changes.length) { UI.toast('Tidak ada perubahan.', { type: 'info' }); return true; }
           T.update(t.id, data, changes);
@@ -809,7 +847,7 @@
         } else {
           data.torFiles = dzTor ? dzTor.files().map((f) => f.name) : [];
           const nt = T.create(data);
-          UI.toast(`${nt.id} dicatat dengan status Pendaftaran. Lead ${DEPTS[nt.dept]} diberi notifikasi.`);
+          UI.toast(`${nt.id} dicatat (status Input Detail). Lanjutkan penilaian prioritas.`);
           if (onSaved) onSaved(nt.id);
         }
         return true;
@@ -828,10 +866,11 @@
     DEPTS, DEPT_SHORT, CLIENT_CATEGORIES, PROJECT_CATEGORIES, SOURCES, DOC_GROUPS, CHANNELS, ASPECTS, DOC_TYPES, REVIEWER_TITLES,
     TENDER_STATUS, TENDER_CLOSED, SPK_STATUS, SPK_LOCKED,
     slaCfg, deadline, slaState, slaChip, fmtDeadline, subWorkdays, isDateTime,
-    levelOf, deptOf, leadRole, stafRole, canView, visible, can, tenderLocked, spkLocked,
+    levelOf, deptOf, leadRole, stafRole, viewDepts, multiDept, canView, visible, can, tenderLocked, spkLocked,
     tender, spk, clientName, reviewer, userName, leadName,
-    regItemDue, propItemDue, checklistSummary, regReviewOk, propReviewOk, tenderTasks, tenderPhase,
-    round, version, awalKey, roundPoints, roundComplete, roundMismatch, readyForDirector, defaultReviewers, pointsFor, spkTasks, spkPhase,
+    PRIORITY_CRITERIA, PRIORITY_LEVELS, priorityAuto, priorityScore,
+    propItemDue, checklistSummary, propReviewOk, tenderTasks, tenderPhase,
+    round, version, roundPoints, roundComplete, roundMismatch, readyForFinal, defaultReviewers, pointsFor, spkTasks, spkPhase,
     slaSummary, slaPill, tenderReport, spkReport, docNoTaken,
     T, S, Finance, V, syncReminders, last,
     forms: { tender: tenderForm, opt, dtLocal, fromLocal, deptOptions },

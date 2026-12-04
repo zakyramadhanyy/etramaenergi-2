@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="../assets/css/custom.css">
 </head>
 <body class="bg-slate-50 font-sans text-slate-900">
-  <!-- PRD CRM §3.3 e & §3.6.1 b: template checklist dokumen pendaftaran & proposal — tambah, ubah, nonaktifkan. -->
+  <!-- PRD CRM §3.3 e & §3.6.1 b: template checklist dokumen proposal (TOR/RFP) — tambah, ubah, nonaktifkan. -->
   <main id="page-content" class="space-y-6">
     <div id="tabs"></div>
     <div id="ro"></div>
@@ -42,12 +42,12 @@
       const rows = () => DB.all('crmChecklistTemplates').map((t) => Object.assign({}, t, { wajib: t.required ? 'Wajib' : 'Opsional' }));
       function kpis() {
         const all = DB.all('crmChecklistTemplates').filter((t) => t.status === 'Aktif');
-        document.getElementById('kpi').innerHTML = ['Pendaftaran', 'Proposal'].map((st) => { const l = all.filter((t) => t.stage === st); return View.kpi(`Template ${st.toLowerCase()} aktif`, l.length, `${l.filter((t) => t.required).length} wajib · ${l.length - l.filter((t) => t.required).length} opsional`); }).join('')
+        document.getElementById('kpi').innerHTML = ['Proposal'].map((st) => { const l = all.filter((t) => t.stage === st); return View.kpi(`Template ${st.toLowerCase()} aktif`, l.length, `${l.filter((t) => t.required).length} wajib · ${l.length - l.filter((t) => t.required).length} opsional`); }).join('')
           + View.kpi('Template nonaktif', DB.all('crmChecklistTemplates').filter((t) => t.status === 'Nonaktif').length, 'Tidak dipakai di checklist baru');
       }
       const table = new UI.DataTable(document.getElementById('table'), {
         data: rows(), pageSize: 25, searchPlaceholder: 'Cari nama dokumen atau departemen…', searchKeys: ['name', 'provider', 'group'],
-        filters: [{ key: 'stage', label: 'Tahap', options: ['Pendaftaran', 'Proposal'] }, { key: 'group', label: 'Kelompok', options: CRM.DOC_GROUPS }, { key: 'wajib', label: 'Wajib', allLabel: 'Wajib & opsional', options: ['Wajib', 'Opsional'] }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
+        filters: [/* R4: hanya tahap Proposal (checklist pendaftaran dihapus) */{ key: 'group', label: 'Kelompok', options: CRM.DOC_GROUPS }, { key: 'wajib', label: 'Wajib', allLabel: 'Wajib & opsional', options: ['Wajib', 'Opsional'] }, { key: 'status', label: 'Status', options: ['Aktif', 'Nonaktif'] }],
         actions: canEdit ? `<button type="button" class="btn btn-primary" id="add">${icon('plus')}Tambah dokumen</button>` : '',
         columns: [
           { key: 'stage', label: 'Tahap', sortable: true, render: (t) => `<span class="rounded-md ${t.stage === 'Proposal' ? 'bg-violet-50 text-violet-700' : 'bg-sky-50 text-sky-700'} px-2 py-0.5 text-xs font-semibold">${esc(t.stage)}</span>` },
@@ -71,7 +71,7 @@
         const t = id ? DB.find('crmChecklistTemplates', (x) => x.id === id) : null;
         UI.formModal({
           title: t ? `Edit template ${t.id}` : 'Tambah dokumen template', description: 'Perubahan hanya berlaku untuk checklist yang dibuat setelah disimpan.',
-          body: `<div class="grid gap-4 sm:grid-cols-2"><div data-field><label class="label" for="t-stage">Tahap <span class="req">*</span></label><select id="t-stage" class="input" required>${CRM.forms.opt(['Pendaftaran', 'Proposal'], t ? t.stage : 'Pendaftaran')}</select></div><div data-field><label class="label" for="t-group">Kelompok dokumen <span class="req">*</span></label><select id="t-group" class="input" required>${CRM.forms.opt(CRM.DOC_GROUPS, t ? t.group : '', 'Pilih…')}</select></div></div>
+          body: `<div class="grid gap-4 sm:grid-cols-2"><div data-field><label class="label" for="t-stage">Tahap <span class="req">*</span></label><select id="t-stage" class="input" required>${CRM.forms.opt(['Proposal'], 'Proposal')}</select></div><div data-field><label class="label" for="t-group">Kelompok dokumen <span class="req">*</span></label><select id="t-group" class="input" required>${CRM.forms.opt(CRM.DOC_GROUPS, t ? t.group : '', 'Pilih…')}</select></div></div>
             <div data-field><label class="label" for="t-name">Nama dokumen <span class="req">*</span></label><input id="t-name" class="input" required value="${esc(t ? t.name : '')}" placeholder="mis. NIB, NPWP, sertifikat perusahaan, surat jaminan, BOM"></div>
             <div data-field><label class="label" for="t-prov">Departemen penyedia <span class="req">*</span></label><input id="t-prov" class="input" required value="${esc(t ? t.provider : '')}" placeholder="mis. Legal, Engineering, HRGA"><p class="hint">Label asal dokumen saja, bukan akses sistem.</p></div>
             <label class="flex items-center gap-2 text-sm text-slate-700"><input id="t-req" type="checkbox" class="h-4 w-4 rounded border-slate-400 text-brand-blue" ${!t || t.required ? 'checked' : ''}>Wajib — menahan kelengkapan checklist</label>`,

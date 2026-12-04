@@ -60,7 +60,7 @@
         <section class="mt-8 break-inside-avoid"><p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Tanda tangan reviewer</p>
           <div class="mt-3 grid gap-4" style="grid-template-columns: repeat(${Math.min(4, r.reviewers.length)}, minmax(0, 1fr));">${r.reviewers.map((x) => `<div class="rounded border border-slate-300 p-3 text-xs"><p class="font-semibold">${esc(x.title)}</p><div class="h-16"></div><p class="border-t border-slate-400 pt-1 font-semibold">${esc(x.name)}</p><p class="text-slate-500">Tanggal: ____ / ____ / ________</p></div>`).join('')}</div>
         </section>
-        <p class="mt-6 text-[10px] text-slate-400">Dicetak dari ETrama CRM 1.0 · ${esc(s.id)} · ${UI.formatDateTime(Cal.nowIso())}. Lembar yang sudah ditandatangani di-scan dan di-upload sebagai bukti sebelum diajukan ke Direksi.</p>`;
+        <p class="mt-6 text-[10px] text-slate-400">Dicetak dari ETrama CRM 1.0 · ID register ${esc(s.id)} · ${UI.formatDateTime(Cal.nowIso())}. Lembar yang sudah ditandatangani di-scan dan di-upload sebagai bukti sebelum hasilnya diserahkan ke klien.</p>`;
     })();
   </script>
 </body>

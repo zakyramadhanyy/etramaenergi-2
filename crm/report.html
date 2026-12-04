@@ -46,11 +46,10 @@
     function main() {
       const { esc, icon, formatDate: fd, formatRupiah: rp } = UI;
       const $ = (id) => document.getElementById(id);
-      const lv = CRM.levelOf(ctx.user);
       let kind = new URLSearchParams(location.search).get('jenis') === 'spk' ? 'spk' : 'tender';
       $('xls').innerHTML = `${icon('download', 'w-4 h-4')}Export Excel`;
       $('pdf').innerHTML = `${icon('printer', 'w-4 h-4')}Export PDF`;
-      if (lv === 'staf') $('dept-wrap').classList.add('hidden');
+      if (!CRM.multiDept(ctx.user)) $('dept-wrap').classList.add('hidden');
 
       const base = () => (kind === 'tender'
         ? CRM.visible(DB.all('tenders'), ctx.user).map((t) => Object.assign({ rep: CRM.tenderReport(t), date: t.infoDate, label: t.name, no: t.id }, t))
@@ -75,6 +74,11 @@
           && (!f.cat || r.category === f.cat) && (!f.dept || r.dept === f.dept) && (!f.status || r.status === f.status))
           .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       }
+      // R11 (revisi 04/12/2026): jadwal tender & prioritas ikut tampil di report tender. Skor prioritas menyusul Phase 3.
+      const surveyText = (r) => (r.noSurvey ? 'Tidak ada' : r.surveyDate ? fd(r.surveyDate) : '');
+      const prioTone = { Tinggi: 'red', Sedang: 'yellow', Rendah: 'gray' };
+      const jadwalCell = (r) => `<dl class="grid grid-cols-[auto_1fr] gap-x-2 text-xs num"><dt class="text-slate-500">Submission</dt><dd class="text-slate-800">${r.proposalDeadline ? CRM.fmtDeadline(r.proposalDeadline) : '—'}</dd><dt class="text-slate-500">Site survey</dt><dd class="text-slate-800">${surveyText(r) || '—'}</dd><dt class="text-slate-500">Aanwijzing</dt><dd class="text-slate-800">${r.aanwijzingDate ? fd(r.aanwijzingDate) : '—'}</dd></dl>`;
+      const prioCell = (r) => (r.priority ? `${UI.badge(r.priority.level, { tone: prioTone[r.priority.level] || 'gray', icon: 'flag' })}${r.priority.score != null ? `<p class="mt-1 text-xs text-slate-500 num">Skor ${r.priority.score}</p>` : ''}` : '<span class="text-slate-300">—</span>');
       const stageCell = (st) => (st.at ? `<p class="num text-slate-800">${fd(st.at)}</p>${st.days != null ? `<p class="text-2xs text-slate-500 num">${st.days} hk</p>` : ''}` : '<span class="text-slate-300">—</span>');
       function draw() {
         const rows = filtered();
@@ -83,9 +87,9 @@
         const late = rows.filter((r) => r.rep.sla.label === 'Terlewat').length;
         $('summary').innerHTML = `<b class="text-slate-900 num">${rows.length}</b> ${kind === 'tender' ? 'tender' : 'SPK/PKS'} · nilai <b class="text-slate-900 num">${rp(Calc.sum(rows, val))}</b> · ${late ? `<span class="font-semibold text-[#D02533]">${late} lewat SLA</span>` : 'tidak ada yang lewat SLA'}`;
         $('print-head').innerHTML = `<p class="text-lg font-bold">Report ${kind === 'tender' ? 'Tender' : 'SPK/PKS'} · ETrama CRM</p><p class="text-xs text-slate-500">Dicetak ${UI.formatDateTime(Cal.nowIso())} · ${$('summary').textContent}</p>`;
-        $('out').innerHTML = rows.length ? `<table class="tbl tbl-compact min-w-[1500px]"><thead><tr><th>${kind === 'tender' ? 'Tender' : 'Nomor dokumen'}</th><th>Client</th><th>Departemen</th><th class="!text-right">Nilai</th>${stages.map((s) => `<th>${esc(s)}</th>`).join('')}<th class="!text-right">Total (hk)</th><th>Status</th><th>SLA</th></tr></thead>
+        $('out').innerHTML = rows.length ? `<table class="tbl tbl-compact min-w-[1500px]"><thead><tr><th>${kind === 'tender' ? 'Tender' : 'Nomor dokumen'}</th><th>Client</th><th>Departemen</th><th class="!text-right">Nilai</th>${kind === 'tender' ? '<th>Jadwal tender</th><th>Prioritas</th>' : ''}${stages.map((s) => `<th>${esc(s)}</th>`).join('')}<th class="!text-right">Total (hk)</th><th>Status</th><th>SLA</th></tr></thead>
           <tbody>${rows.map((r) => `<tr><td class="!whitespace-normal min-w-[200px]">${kind === 'tender' ? `${CRM.V.tenderLink(r.id, r.id)}<p class="text-sm text-slate-800">${esc(r.name)}</p>` : `${CRM.V.spkLink(r.id, r.docNo)}<p class="text-xs text-slate-500">${esc(r.docType)} · ${esc(r.project)}</p>`}<p class="text-xs text-slate-500">${esc(r.category)}</p></td>
-            <td class="!whitespace-normal min-w-[160px]">${esc(CRM.clientName(r.clientCode))}</td><td>${esc(CRM.DEPT_SHORT[r.dept])}</td><td class="r num">${rp(val(r))}</td>
+            <td class="!whitespace-normal min-w-[160px]">${esc(CRM.clientName(r.clientCode))}</td><td>${esc(CRM.DEPT_SHORT[r.dept])}</td><td class="r num">${rp(val(r))}</td>${kind === 'tender' ? `<td class="min-w-[200px]">${jadwalCell(r)}</td><td>${prioCell(r)}</td>` : ''}
             ${r.rep.stages.map((s) => `<td>${stageCell(s)}</td>`).join('')}<td class="r num">${r.rep.totalDays == null ? '—' : r.rep.totalDays}</td><td>${UI.badge(r.status)}</td><td>${CRM.slaPill(r.rep.sla)}</td></tr>`).join('')}</tbody></table>`
           : UI.emptyState({ icon: 'chart', title: 'Tidak ada data untuk filter ini', description: 'Ubah periode atau filter lain.' });
       }
@@ -93,11 +97,11 @@
         const rows = filtered();
         if (!rows.length) { UI.toast('Tidak ada data untuk diekspor.', { type: 'error' }); return; }
         const stages = rows[0].rep.stages.map((s) => s.label);
-        const head = kind === 'tender' ? ['ID tender', 'Nama tender'] : ['ID register', 'Jenis', 'Nomor dokumen', 'Nama proyek'];
+        const head = kind === 'tender' ? ['ID tender', 'Nama tender', 'Submission deadline', 'Tanggal site survey', 'Tanggal aanwijzing', 'Prioritas', 'Skor prioritas'] : ['Nomor dokumen klien', 'Jenis', 'Nama proyek', 'ID register'];
         const out = [head.concat(['Client', 'Kategori', 'Departemen', 'Nilai (Rp)'], ...stages.map((s) => [`${s} (tanggal)`, `${s} (lama, hari kerja)`]), ['Total (hari kerja)', 'Status', 'Status SLA', 'Langkah tertahan', 'Pelaku'])];
         rows.forEach((r) => {
           const task = r.rep.tasks[0];
-          out.push((kind === 'tender' ? [r.id, r.name] : [r.id, r.docType, r.docNo, r.project]).concat([CRM.clientName(r.clientCode), r.category, CRM.DEPTS[r.dept], kind === 'tender' ? r.rep.value : r.value], ...r.rep.stages.map((s) => [s.at ? fd(s.at) : '', s.days == null ? '' : s.days]), [r.rep.totalDays == null ? '' : r.rep.totalDays, r.status, r.rep.sla.label, task ? task.label : '', task ? `${task.actor} · ${task.who || ''}` : '']));
+          out.push((kind === 'tender' ? [r.id, r.name, r.proposalDeadline ? CRM.fmtDeadline(r.proposalDeadline) : '', surveyText(r), r.aanwijzingDate ? fd(r.aanwijzingDate) : '', r.priority ? r.priority.level : '', r.priority && r.priority.score != null ? r.priority.score : ''] : [r.docNo, r.docType, r.project, r.id]).concat([CRM.clientName(r.clientCode), r.category, CRM.DEPTS[r.dept], kind === 'tender' ? r.rep.value : r.value], ...r.rep.stages.map((s) => [s.at ? fd(s.at) : '', s.days == null ? '' : s.days]), [r.rep.totalDays == null ? '' : r.rep.totalDays, r.status, r.rep.sla.label, task ? task.label : '', task ? `${task.actor} · ${task.who || ''}` : '']));
         });
         UI.exportCsv(`report-${kind === 'tender' ? 'tender' : 'spk-pks'}-${MOCK.today}.xlsx`, out);
         DB.log({ action: `Export report ${kind === 'tender' ? 'tender' : 'SPK/PKS'} (Excel)`, docNo: '—', module: 'CRM · Report', reason: `${rows.length} baris` });

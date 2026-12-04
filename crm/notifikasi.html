@@ -34,7 +34,7 @@
     const { esc } = UI;
     const KEY = Auth.keys.read;
     // PRD CRM §3.6.2 g — jenis notifikasi CRM, mekanisme ikon/badge/riwayat sama dengan Finance 1.0.
-    const TYPES = { tender: ['Tender & dokumen pendaftaran', 'target', 'bg-blue-50 text-blue-700'], survey: ['Undangan site survey', 'mapPin', 'bg-sky-50 text-sky-700'], deadline: ['Mendekati batas', 'clock', 'bg-amber-50 text-amber-700'], spk: ['SPK/PKS', 'fileText', 'bg-emerald-50 text-emerald-700'], serah: ['Serah terima', 'handshake', 'bg-emerald-50 text-emerald-700'], sla: ['Lewat SLA', 'alert', 'bg-red-50 text-red-700'] };
+    const TYPES = { tender: ['Tender & prioritas', 'target', 'bg-blue-50 text-blue-700'], deadline: ['Mendekati batas', 'clock', 'bg-amber-50 text-amber-700'], spk: ['SPK/PKS', 'fileText', 'bg-emerald-50 text-emerald-700'], serah: ['Serah terima', 'handshake', 'bg-emerald-50 text-emerald-700'], sla: ['Lewat SLA', 'alert', 'bg-red-50 text-red-700'] };
     let type = '';
     const items = () => { const read = new Set(UI.store.get(KEY, [])); return DB.all('notifications').filter((n) => (ctx.user.role === 'super_admin' ? n.roles.some((r) => MOCK.crmRoleOrder.includes(r)) : n.roles.includes(ctx.user.role))).map((n) => Object.assign({}, n, { read: n.read || read.has(n.id) })).sort((a, b) => b.time.localeCompare(a.time)); };
     const markRead = (ids) => UI.store.set(KEY, [...new Set([...UI.store.get(KEY, []), ...ids])]);

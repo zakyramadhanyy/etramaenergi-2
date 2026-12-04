@@ -18,10 +18,10 @@
     <div id="draft-banner"></div>
     <form id="f" novalidate class="space-y-5">
       <section class="card" aria-labelledby="h1">
-        <div class="card-head"><div><h2 id="h1" class="card-title">Dokumen dari klien</h2><p class="card-sub">Setelah disimpan status menjadi <b>Review Awal</b> dan Lead departemen menerima notifikasi.</p></div><div class="text-right"><p class="text-xs text-slate-500">ID register</p><p id="reg-id" class="font-mono text-sm font-semibold text-brand-navy"></p></div></div>
+        <div class="card-head"><div><h2 id="h1" class="card-title">Dokumen dari klien</h2><p class="card-sub">SPK/PKS adalah dokumen milik klien. Setelah disimpan status menjadi <b>Review Reviewer</b> dan Lead departemen diberi notifikasi untuk mengirim ke reviewer.</p></div><div class="text-right"><p class="text-xs text-slate-500">ID register</p><p id="reg-id" class="font-mono text-sm font-semibold text-brand-navy"></p><p class="text-[11px] text-slate-400">Nomor internal sistem, bukan nomor SPK</p></div></div>
         <div class="card-body grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <fieldset class="md:col-span-2"><legend class="label">Jenis dokumen <span class="req">*</span></legend><div id="types" class="mt-1.5 inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5"></div><p id="type-hint" class="hint"></p></fieldset>
-          <div data-field class="md:col-span-2"><label class="label" for="f-no">Nomor dokumen <span class="req">*</span></label><input id="f-no" class="input font-mono" required placeholder="mis. SPK/SEN/2026/10/112"><p class="hint">Unik per jenis dokumen; tampil di header Lembar Review.</p></div>
+          <div data-field class="md:col-span-2"><label class="label" for="f-no">Nomor dokumen <span class="req">*</span></label><input id="f-no" class="input font-mono" required placeholder="mis. SPK/SEN/2026/10/112"><p class="hint">Nomor yang tertulis di SPK/PKS/Kontrak dari klien (bukan nomor ETrama). Unik per jenis dokumen; menjadi identitas utama dokumen ini di daftar, notifikasi, Lembar Review, dan Kotak Masuk Finance.</p></div>
           <div data-field class="md:col-span-2"><label class="label" for="f-tender">Tender terkait <span class="text-xs font-normal text-slate-500">opsional</span></label><select id="f-tender" class="input"></select><p class="hint">Memilih tender yang menang mengisi client, proyek, kategori, departemen, dan nilai secara otomatis.</p></div>
           <div data-field class="md:col-span-2"><label class="label" for="f-client">Client <span class="req">*</span></label><select id="f-client" class="input" required></select></div>
           <div data-field class="md:col-span-2"><label class="label" for="f-project">Nama proyek <span class="req">*</span></label><input id="f-project" class="input" required placeholder="mis. PLTS Atap Gudang Karawang"></div>
@@ -55,7 +55,7 @@
   <script src="../assets/js/layout.js"></script>
   <script>
     const draftId = new URLSearchParams(location.search).get('id');
-    const ctx = Layout.init({ portal: 'crm', active: 'spk-form', title: draftId ? 'Lengkapi Register SPK/PKS' : 'Register SPK/PKS', breadcrumb: ['CRM', 'SPK / PKS', draftId || 'Register'], perm: 'crmSpk' });
+    const ctx = Layout.init({ portal: 'crm', active: 'spk-form', title: draftId ? 'Lengkapi Register SPK/PKS' : 'Register SPK/PKS', breadcrumb: ['CRM', 'SPK / PKS', draftId ? `Draft register ${draftId}` : 'Register'], perm: 'crmSpk' });
     if (ctx.allowed) main();
     function main() {
       const { esc, icon, formatRupiah: rp, formatDate: fd } = UI;
@@ -68,7 +68,7 @@
       }
       const reason = CRM.can('staf', draft || { dept: CRM.deptOf(user) }, user);
       if (reason && !(CRM.levelOf(user) === 'super')) { document.getElementById('page-content').innerHTML = `<div class="card">${UI.emptyState({ icon: 'lock', title: 'Tidak dapat meregister dokumen ini', description: reason, action: { label: 'Kembali ke daftar', href: 'spk-list.html' } })}</div>`; return; }
-      $('reg-id').textContent = draftId || DB.nextNo('SPK-{YYYY}-{####}', DB.all('spks').map((s) => s.id), MOCK.today);
+      $('reg-id').textContent = draftId || DB.nextNo('REG-{YYYY}-{####}', DB.all('spks').map((s) => s.id), MOCK.today);
       if (draft) $('draft-banner').innerHTML = `<div class="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">${icon('award', 'w-4 h-4 mt-0.5')}<p>Draft dibuat dari tender menang ${CRM.V.tenderLink(draft.tenderId)}. Client, proyek, dan nilai sudah terisi; lengkapi jenis, nomor, tanggal diterima, dan file SPK/PKS dari klien.</p></div>`;
 
       // Opsi dropdown
@@ -81,7 +81,8 @@
       $('f-client').innerHTML = CRM.forms.opt(clients.map((c) => [c.code, c.name]), draft ? draft.clientCode : '', 'Pilih client…');
       // Tender menang yang belum punya register SPK/PKS selain draft ini.
       const linked = new Set(DB.all('spks').filter((s) => s.id !== draftId && s.tenderId).map((s) => s.tenderId));
-      const won = CRM.visible(DB.all('tenders'), user).filter((t) => t.status === 'Menang' && (!linked.has(t.id) || (draft && draft.tenderId === t.id)));
+      // Hanya tender departemen yang boleh di-register user (Staf Sales bisa MELIHAT tender Marketing, tetapi tidak me-register SPK-nya).
+      const won = CRM.visible(DB.all('tenders'), user).filter((t) => depts.includes(t.dept) && t.status === 'Menang' && (!linked.has(t.id) || (draft && draft.tenderId === t.id)));
       $('f-tender').innerHTML = CRM.forms.opt(won.map((t) => [t.id, `${t.id} · ${t.name}`]), draft ? draft.tenderId : '', '— Tanpa tender (mis. SPK langsung dari klien) —');
       if (draft && draft.tenderId) $('f-tender').disabled = true;
       $('f-tender').addEventListener('change', () => {
@@ -102,15 +103,15 @@
       $('f-received').max = MOCK.today;
 
       const dzDoc = UI.dropzone($('dz-doc'), { id: 'doc-in', label: 'File SPK / PKS / Kontrak Kerja', required: true, accept: ['pdf'], hint: 'PDF · maks. 10 MB · setiap revisi dari klien nanti tersimpan sebagai versi baru' });
-      const dzRef = UI.dropzone($('dz-ref'), { id: 'ref-in', label: 'Proposal acuan (opsional)', accept: ['pdf'], hint: 'PDF · pembanding untuk review awal Lead' });
+      const dzRef = UI.dropzone($('dz-ref'), { id: 'ref-in', label: 'Proposal acuan (opsional)', accept: ['pdf'], hint: 'PDF · pembanding saat review oleh reviewer' });
       if (draft && draft.proposalRef) dzRef.set([{ name: draft.proposalRef, size: 1.8 * 1048576 }]);
 
       const type = () => document.querySelector('[name="type"]:checked').value;
       function slaPreview() {
-        const key = type() === 'SPK' ? 's_awalSpk' : 's_awalPks';
-        $('type-hint').textContent = `Review awal Lead maks. H+${CRM.slaCfg(key).days} hari kerja sejak diterima${type() === 'Kontrak Kerja' ? ' (Kontrak Kerja mengikuti SLA PKS)' : ''}.`;
+        const key = 's_kirim'; // R10: tanpa review awal Lead — SPK dari klien langsung dikirim ke reviewer
+        $('type-hint').textContent = `SPK/PKS/Kontrak Kerja adalah dokumen milik klien. Lead mengirimnya ke reviewer maks. H+${CRM.slaCfg(key).days} hari kerja sejak diterima.`;
         const d = $('f-received').value;
-        $('sla-box').innerHTML = d ? `<div class="flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">${icon('clock', 'w-4 h-4')}<p class="flex-1">Batas review awal: <b class="num">${fd(CRM.deadline(key, d))}</b>. Setelah itu Lead mengirim dokumen ke reviewer (H+${CRM.slaCfg('s_reviewer').days} per reviewer).</p>${CRM.slaChip(CRM.slaState(CRM.deadline(key, d)))}</div>` : '';
+        $('sla-box').innerHTML = d ? `<div class="flex flex-wrap items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900">${icon('clock', 'w-4 h-4')}<p class="flex-1">Kirim ke reviewer paling lambat: <b class="num">${fd(CRM.deadline(key, d))}</b> (Lead). Setiap reviewer mereview maks. H+${CRM.slaCfg('s_reviewer').days}.</p>${CRM.slaChip(CRM.slaState(CRM.deadline(key, d)))}</div>` : '';
       }
       document.querySelectorAll('[name="type"]').forEach((r) => r.addEventListener('change', () => { slaPreview(); checkNo(); }));
       $('f-received').addEventListener('change', slaPreview);
@@ -136,7 +137,7 @@
           category: $('f-cat').value, dept: $('f-dept').value, value, receivedDate: $('f-received').value, afterSales: document.querySelector('[name="as"]:checked').value === 'Ya',
           proposalRef: (dzRef.files()[0] || {}).name || '', notes: $('f-notes').value.trim(), file: dzDoc.files()[0].name,
         };
-        const r = await UI.confirm({ title: `Register ${data.docType} ${data.docNo}?`, message: `${CRM.clientName(data.clientCode)} · ${rp(value)}. Status menjadi Review Awal dengan batas ${fd(CRM.deadline(data.docType === 'SPK' ? 's_awalSpk' : 's_awalPks', data.receivedDate))}; Lead ${CRM.DEPTS[data.dept]} diberi notifikasi.`, confirmText: 'Register' });
+        const r = await UI.confirm({ title: `Register ${data.docType} ${data.docNo}?`, message: `${CRM.clientName(data.clientCode)} · ${rp(value)}. Status menjadi Review Reviewer; kirim ke reviewer paling lambat ${fd(CRM.deadline('s_kirim', data.receivedDate))}; Lead ${CRM.DEPTS[data.dept]} diberi notifikasi.`, confirmText: 'Register' });
         if (!r.confirmed) return;
         const id = CRM.S.register(data, draftId);
         location.href = `spk-detail.html?id=${encodeURIComponent(id)}&saved=1`;

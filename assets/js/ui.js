@@ -200,13 +200,13 @@ window.UI = (function () {
     'Lewat SLA': ['red', 'alert'],
     'Sudah dicek': ['green', 'checkCheck'],
     'Belum dicek': ['yellow', 'clock'],
-    // CRM — status tender (PRD CRM §3.3 a)
-    'Pendaftaran': ['gray', 'fileText'],
+    // CRM — status tender (alur voice note klien 04/12/2026)
+    'Input Detail': ['gray', 'fileText'],
     'Menunggu Keputusan': ['yellow', 'clock'],
-    'Terdaftar': ['blue', 'checkCircle'],
+    'Ikut Tender': ['blue', 'checkCircle'],
     'Penyusunan Proposal': ['blue', 'pencil'],
     'Proposal Terkirim': ['blue', 'send'],
-    'Klarifikasi': ['orange', 'users'],
+    'Verifikasi': ['orange', 'users'],
     'Negosiasi': ['orange', 'refresh'],
     'Menang': ['green', 'award'],
     'Tidak Ikut': ['gray', 'minus'],
@@ -214,11 +214,9 @@ window.UI = (function () {
     'Tidak Menang': ['red', 'xCircle'],
     // CRM — status SPK/PKS (PRD CRM §3.6.2 e)
     'Draft register': ['gray', 'file'],
-    'Review Awal': ['blue', 'eye'],
     'Review Reviewer': ['blue', 'eye'],
     'Konfirmasi ke Klien': ['yellow', 'send'],
-    'Menunggu Persetujuan Direksi': ['yellow', 'clock'],
-    'Menunggu Tanda Tangan': ['yellow', 'pencil'],
+    'Menunggu SPK Final': ['yellow', 'clock'],
     'Disahkan': ['green', 'badgeCheck'],
     'SO Dibuat': ['green', 'checkCheck'],
     // CRM — checklist & hasil review
